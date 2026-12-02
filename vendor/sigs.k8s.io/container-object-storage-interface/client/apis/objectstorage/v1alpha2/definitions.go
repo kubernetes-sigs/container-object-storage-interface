@@ -41,6 +41,15 @@ const (
 	// Succeeded indicates that the backend resource was provisioned successfully.
 	SucceededConditionReason = "Succeeded"
 
+	// Deleting indicates that the resource is being deleted.
+	DeletingConditionReason = "Deleting"
+
+	// NonRetryableInternalError indicates that an internal error occurred that is not retryable.
+	// This is used for errors that may be a result of COSI internal operation or a loss of internal
+	// consistency in resources, such as by ETCD corruption in the Kubernetes cluster.
+	// A COSI Controller or driver's COSI Sidecar update may resolve the issue.
+	NonRetryableInternalErrorConditionReason = "NonRetryableInternalError"
+
 	// RetryableDriverError indicates that the driver encountered an error that is retryable.
 	RetryableDriverErrorConditionReason = "RetryableDriverError"
 
