@@ -317,7 +317,7 @@ func (r *BucketReconciler) reconcileDelete(
 	logger = logger.WithValues("deletionPolicy", bucket.Spec.DeletionPolicy)
 	if bucket.Spec.DeletionPolicy != cosiapi.BucketDeletionPolicyDelete {
 		logger.Error(nil, "will not delete Bucket with non-delete deletion policy")
-		return cosierr.NonRetryableError(
+		return cosierr.NonRetryableResourcesInvalidError(
 			fmt.Errorf("will not delete Bucket with non-delete deletion policy %q", bucket.Spec.DeletionPolicy))
 	}
 
@@ -330,7 +330,7 @@ func (r *BucketReconciler) reconcileDelete(
 			// Bucket is bound to a BucketClaim, so cannot delete
 			// BucketClaim controller will apply the annotation when it cleans up the claim
 			logger.Error(nil, "will not delete Bucket bound to a non-deleting BucketClaim")
-			return cosierr.NonRetryableError(
+			return cosierr.NonRetryableResourcesInvalidError(
 				fmt.Errorf("will not delete Bucket bound to a non-deleting BucketClaim: %#v", claimRef))
 		}
 		// claimRef.UID == "": not bound to a BucketClaim, so can delete
@@ -338,11 +338,11 @@ func (r *BucketReconciler) reconcileDelete(
 
 	logger.Info("proceeding with Bucket deletion")
 
-	bucket.Status.ReadyToUse = ptr.To(false)
-	bucket.Status.Error = nil // previous error is no longer relevant
-	if err := r.Status().Update(ctx, bucket); err != nil {
-		logger.Error(err, "failed to update Bucket status before deletion")
-		return fmt.Errorf("failed to update Bucket status before deletion: %w", err)
+	if conditions.SetProvisionedFalse(&bucket.Status.Conditions, cosiapi.DeletingConditionReason, "Bucket is being deleted") {
+		if err := r.Status().Update(ctx, bucket); err != nil {
+			logger.Error(err, "failed to update Bucket status before deletion")
+			return fmt.Errorf("failed to update Bucket status before deletion: %w", err)
+		}
 	}
 
 	if bucket.Status.BucketID != "" {
@@ -362,7 +362,7 @@ func (r *BucketReconciler) reconcileDelete(
 			// risk leaving backend resources orphaned without any clear indication to administrators
 			// that they need to do manual cleanup if desired. If this is a sidecar or driver error, an
 			// update could resolve the issue to allow a future deletion to succeed.
-			return cosierr.NonRetryableError(err)
+			return cosierr.NonRetryableDriverError(err)
 		}
 	} else {
 		logger.Info("not calling driver to delete bucket with no recorded bucketID")

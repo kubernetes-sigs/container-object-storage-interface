@@ -289,7 +289,7 @@ func bucketDeletionTestSuite(t *testing.T,
 
 			res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: cositest.NsName(initBucket)})
 			assert.Error(t, err)
-			assert.ErrorIs(t, err, cosierr.NonRetryableError(nil))
+			assert.ErrorIs(t, err, cosierr.NonRetryableResourcesInvalidError(nil))
 			assert.ErrorContains(t, err, "will not delete Bucket with non-delete deletion policy")
 			assert.Empty(t, res)
 
@@ -321,7 +321,7 @@ func bucketDeletionTestSuite(t *testing.T,
 
 			res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: cositest.NsName(initBucket)})
 			assert.Error(t, err)
-			assert.ErrorIs(t, err, cosierr.NonRetryableError(nil))
+			assert.ErrorIs(t, err, cosierr.NonRetryableResourcesInvalidError(nil))
 			assert.ErrorContains(t, err, "will not delete Bucket with non-delete deletion policy")
 			assert.Empty(t, res)
 
@@ -431,7 +431,7 @@ func bucketDeletionTestSuite(t *testing.T,
 
 			res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: cositest.NsName(initBucket)})
 			assert.Error(t, err)
-			assert.ErrorIs(t, err, cosierr.NonRetryableError(nil))
+			assert.ErrorIs(t, err, cosierr.NonRetryableResourcesInvalidError(nil))
 			assert.ErrorContains(t, err, "will not delete Bucket bound to a non-deleting BucketClaim")
 			assert.Empty(t, res)
 

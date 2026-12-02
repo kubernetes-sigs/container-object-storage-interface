@@ -17,6 +17,7 @@ limitations under the License.
 package test
 
 import (
+	"errors"
 	"reflect"
 	"testing"
 
@@ -24,6 +25,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	cosierr "sigs.k8s.io/container-object-storage-interface/internal/errors"
 )
 
 type DeepCopier[T any] interface {
@@ -81,4 +84,20 @@ func AssertConditionExistsAndMatches(t *testing.T, expected metav1.Condition, co
 	if !expected.LastTransitionTime.IsZero() {
 		assert.Equal(t, expected.LastTransitionTime, found.LastTransitionTime)
 	}
+}
+
+// AssertCosiErrorRetryable asserts that the given error is a CosiError and is retryable.
+func AssertCosiErrorRetryable(t *testing.T, err error) {
+	t.Helper()
+	ce := &cosierr.CosiError{}
+	require.True(t, errors.As(err, &ce))
+	assert.True(t, ce.Retryable())
+}
+
+// AssertCosiErrorNonRetryable asserts that the given error is a CosiError and is non-retryable.
+func AssertCosiErrorNonRetryable(t *testing.T, err error) {
+	t.Helper()
+	ce := &cosierr.CosiError{}
+	require.True(t, errors.As(err, &ce))
+	assert.False(t, ce.Retryable())
 }
