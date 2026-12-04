@@ -161,7 +161,7 @@ func TestBucketAccessReconciler_generateAccountID(t *testing.T) {
 		// Validate: rejected as non-retryable; nothing persisted.
 		assert.Error(t, err)
 		assert.ErrorContains(t, err, "generated account ID missing")
-		assert.ErrorIs(t, err, cosierr.NonRetryableError(nil))
+		cositest.AssertCosiErrorNonRetryable(t, err)
 		assertNothingPersisted(t, r, ctx)
 	})
 
@@ -205,7 +205,7 @@ func TestBucketAccessReconciler_generateAccountID(t *testing.T) {
 			// Validate: wrapped as a NonRetryableError; nothing persisted.
 			assert.Error(t, err)
 			assert.ErrorContains(t, err, tc.msg)
-			assert.ErrorIs(t, err, cosierr.NonRetryableError(nil))
+			cositest.AssertCosiErrorNonRetryable(t, err)
 			assertNothingPersisted(t, r, ctx)
 		})
 	}
