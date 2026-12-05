@@ -17,3 +17,4 @@ GOLANGCI_LINT_RUN_OPTS="$GOLANGCI_LINT_RUN_OPTS --concurrency=$GOMAXPROCS" # gol
 export GOLANGCI_LINT_RUN_OPTS
 
 make lint
+make govulncheck-lint

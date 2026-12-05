@@ -70,6 +70,13 @@ eof-newline-lint:
 shell-lint: shellcheck
 	$(SHELLCHECK) $(shell git ls-files -- '*.sh' ':(exclude)vendor/*')
 
+.PHONY: govulncheck-lint
+govulncheck-lint: govulncheck-lint.root govulncheck-lint.client govulncheck-lint.proto ## Scan all Go modules for known vulnerabilities (slow; suggest `make -k`)
+govulncheck-lint.root: govulncheck
+	GOTOOLCHAIN=local $(GOVULNCHECK) ./...
+govulncheck-lint.%: govulncheck FORCE
+	cd $* && GOTOOLCHAIN=local $(GOVULNCHECK) ./...
+
 .PHONY: lint-fix
 lint-fix: golangci-lint-fix ## Run all linters and perform fixes where possible (suggest `make -k`)
 golangci-lint-fix: golangci-lint
@@ -195,6 +202,7 @@ CHAINSAW       ?= $(TOOLBIN)/chainsaw
 CONTROLLER_GEN ?= $(TOOLBIN)/controller-gen
 CRD_REF_DOCS   ?= $(TOOLBIN)/crd-ref-docs
 GOLANGCI_LINT  ?= $(TOOLBIN)/golangci-lint
+GOVULNCHECK    ?= $(TOOLBIN)/govulncheck
 KUBEAPI_LINT   ?= $(TOOLBIN)/golangci-lint-kube-api-linter
 KUSTOMIZE      ?= $(TOOLBIN)/kustomize
 MDBOOK         ?= $(TOOLBIN)/mdbook
@@ -205,6 +213,7 @@ CHAINSAW_VERSION         ?= v0.2.15
 CONTROLLER_TOOLS_VERSION ?= v0.20.1
 CRD_REF_DOCS_VERSION     ?= v0.2.0
 GOLANGCI_LINT_VERSION    ?= v2.11.4
+GOVULNCHECK_VERSION      ?= v1.10.0
 HADOLINT_VERSION         ?= v2.14.0
 KUBEAPI_LINT_VERSION     ?= v0.0.0-20260320123815-c9b9b51b278a
 KUSTOMIZE_VERSION        ?= v5.8.1
@@ -230,6 +239,19 @@ $(CRD_REF_DOCS)-$(CRD_REF_DOCS_VERSION): $(TOOLBIN)
 golangci-lint: $(GOLANGCI_LINT)-$(GOLANGCI_LINT_VERSION)
 $(GOLANGCI_LINT)-$(GOLANGCI_LINT_VERSION): $(TOOLBIN)
 	./hack/tools/install-golangci-lint.sh $(TOOLBIN) $(GOLANGCI_LINT) $(GOLANGCI_LINT_VERSION)
+
+.PHONY: govulncheck
+govulncheck: $(GOVULNCHECK)-$(GOVULNCHECK_VERSION)
+$(GOVULNCHECK)-$(GOVULNCHECK_VERSION): $(TOOLBIN)
+	@[ -f "$(GOVULNCHECK)-$(GOVULNCHECK_VERSION)" ] || { \
+		set -e; \
+		package=golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ; \
+		echo "Downloading $${package}" ; \
+		rm -f $(GOVULNCHECK) || true ; \
+		GOBIN=$(TOOLBIN) GOTOOLCHAIN=local go install $${package} ; \
+		mv $(GOVULNCHECK) $(GOVULNCHECK)-$(GOVULNCHECK_VERSION) ; \
+	}
+	ln -sf $(GOVULNCHECK)-$(GOVULNCHECK_VERSION) $(GOVULNCHECK)
 
 .PHONY: kube-api-linter
 kube-api-linter: $(KUBEAPI_LINT)-$(KUBEAPI_LINT_VERSION)
