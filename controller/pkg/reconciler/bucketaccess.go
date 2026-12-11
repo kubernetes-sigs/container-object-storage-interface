@@ -318,7 +318,7 @@ func (r *BucketAccessReconciler) reconcile(
 		// The BucketClaim watch (see SetupWithManager) re-enqueues this BucketAccess when a
 		// referenced BucketClaim's readiness changes.
 		logger.Info("waiting for prerequisites before provisioning access", "waitlist", waitlist)
-		return nil
+		return nil // TODO: in the future, return a CosiError that indicates Waiting
 	}
 
 	accessedBuckets, err := compileAccessedBuckets(access.Spec.BucketClaims, bucketsByClaimName)
