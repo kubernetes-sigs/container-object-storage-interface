@@ -54,13 +54,13 @@ $(PROTOC):
 	stat "$@" > /dev/null 2>&1
 
 $(PROTOC_BIN_DIR)/protoc-gen-go: go.mod
-	GOBIN="$(CURDIR)"/$(PROTOC_BIN_DIR) go install google.golang.org/protobuf/cmd/protoc-gen-go
+	GOBIN="$(CURDIR)"/$(PROTOC_BIN_DIR) GOWORK="off" go install google.golang.org/protobuf/cmd/protoc-gen-go
 
 $(PROTOC_BIN_DIR)/protoc-gen-go-grpc:
-	GOBIN="$(CURDIR)"/$(PROTOC_BIN_DIR) go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.3.0
+	GOBIN="$(CURDIR)"/$(PROTOC_BIN_DIR) GOWORK="off" go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2
 
 $(PROTOC_BIN_DIR)/protoc-gen-go-json:
-	GOBIN="$(CURDIR)"/$(PROTOC_BIN_DIR) go install github.com/mitchellh/protoc-gen-go-json@v1.1.0
+	GOBIN="$(CURDIR)"/$(PROTOC_BIN_DIR) GOWORK="off" go install github.com/mitchellh/protoc-gen-go-json@v1.1.0
 
 PROTOC_ALL := $(PROTOC_BIN_DIR)/protoc-gen-go $(PROTOC_BIN_DIR)/protoc-gen-go-grpc $(PROTOC_BIN_DIR)/protoc-gen-go-json $(PROTOC)
 

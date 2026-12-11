@@ -7,6 +7,7 @@ FROM docker.io/library/golang:1.27 AS builder
 
 WORKDIR /buildroot
 
+COPY go.work go.work
 COPY go.mod go.mod
 COPY go.sum go.sum
 
@@ -14,12 +15,14 @@ COPY go.sum go.sum
 # as much and so that source changes don't invalidate our downloaded layer.
 COPY vendor/ vendor/
 
+COPY client/ client/
+COPY proto/ proto/
 COPY internal/ internal/
 COPY controller/ controller/
 
 WORKDIR /buildroot/controller
 
-RUN CGO_ENABLED=0 go build -o /buildroot/artifacts/controller cmd/*.go
+RUN CGO_ENABLED=0 go build -mod vendor -o /buildroot/artifacts/controller cmd/*.go
 
 
 #

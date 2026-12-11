@@ -289,15 +289,16 @@ message AccessMode {
 message DriverGenerateBucketIdRequest {
     // REQUIRED. The suggested name for the backend bucket.
     // It serves two purposes:
-    // 1) Suggested name - COSI WILL suggest a name that includes a UID component that is
-    //    statistically likely to be globally unique, even between multiple Kubernetes clusters.
-    //    The COSI Sidecar uses the name of the Bucket resource as the input value for this field.
-    //    This WILL be "bc-<BucketClaim.UID>" for dynamically-provisioned Buckets.
-    // 2) Idempotency - COSI uses this name as an idempotency key. If COSI is unable to
-    //    persistently store the returned bucket_id, COSI WILL retry DriverGenerateBucketId with
-    //    the same name later.
-    //    Using or appending random identifiers can lead to multiple unused buckets being created in
-    //    the storage backend in the event of timing-related Driver/Sidecar failures or restarts.
+    //  1. Suggested name - COSI WILL suggest a name that includes a UID component that is
+    //     statistically likely to be globally unique, even between multiple Kubernetes clusters.
+    //     The COSI Sidecar uses the name of the Bucket resource as the input value for this field.
+    //     This WILL be "bc-<BucketClaim.UID>" for dynamically-provisioned Buckets.
+    //  2. Idempotency - COSI uses this name as an idempotency key. If COSI is unable to
+    //     persistently store the returned bucket_id, COSI WILL retry DriverGenerateBucketId with
+    //     the same name later.
+    //     Using or appending random identifiers can lead to multiple unused buckets being created in
+    //     the storage backend in the event of timing-related Driver/Sidecar failures or restarts.
+    //
     // COSI WILL use DNS subdomain format (https://datatracker.ietf.org/doc/html/rfc1123).
     // It WILL contain no more than 253 characters, contain only lowercase alphanumeric
     // characters, '-' or '.', start with an alphanumeric character, and end with an alphanumeric
@@ -424,16 +425,17 @@ message DriverDeleteBucketResponse {
 message DriverGenerateBucketAccessIdRequest {
     // REQUIRED. The suggested name for the backend bucket access.
     // It serves two purposes:
-    // 1) Suggested name - COSI WILL suggest a name that includes a UID component that is
-    //    statistically likely to be globally unique, even between multiple Kubernetes clusters.
-    //    The COSI Sidecar uses the BucketAccess resource UID as part of the input value for this
-    //    field. This WILL be "ba-<BucketAccess.UID>".
-    // 2) Idempotency - COSI uses this name as an idempotency key. If COSI is unable to
-    //    persistently store the returned account_id, COSI WILL retry DriverGenerateBucketAccessId
-    //    with the same name later.
-    //    Using or appending random identifiers can lead to multiple unused bucket accesses being
-    //    created in the storage backend in the event of timing-related Driver/Sidecar failures or
-    //    restarts.
+    //  1. Suggested name - COSI WILL suggest a name that includes a UID component that is
+    //     statistically likely to be globally unique, even between multiple Kubernetes clusters.
+    //     The COSI Sidecar uses the BucketAccess resource UID as part of the input value for this
+    //     field. This WILL be "ba-<BucketAccess.UID>".
+    //  2. Idempotency - COSI uses this name as an idempotency key. If COSI is unable to
+    //     persistently store the returned account_id, COSI WILL retry DriverGenerateBucketAccessId
+    //     with the same name later.
+    //     Using or appending random identifiers can lead to multiple unused bucket accesses being
+    //     created in the storage backend in the event of timing-related Driver/Sidecar failures or
+    //     restarts.
+    //
     // COSI WILL use DNS subdomain format (https://datatracker.ietf.org/doc/html/rfc1123).
     // It WILL contain no more than 253 characters, contain only lowercase alphanumeric
     // characters, '-' or '.', start with an alphanumeric character, and end with an alphanumeric
