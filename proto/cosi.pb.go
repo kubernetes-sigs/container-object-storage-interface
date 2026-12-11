@@ -1277,7 +1277,7 @@ type DriverGetBucketRequest struct {
 	// Provisioner MUST be able to correlate `bucket_id` to the backend bucket.
 	// It is RECOMMENDED to use the backend storage system's bucket ID.
 	// To prevent abuse, this must be at most 2048 characters long, consisting of alphanumeric
-	// characters ([a-z0-9A-Z]), dashes (-), and dots (.).
+	// characters ([a-z0-9A-Z]), dashes (-), dots (.), underscores (_), and forward slash (/).
 	BucketId string `protobuf:"bytes,1,opt,name=bucket_id,json=bucketId,proto3" json:"bucket_id,omitempty"`
 	// OPTIONAL. A list of all object storage protocols the provisioned bucket MUST support.
 	// If none are given, the provisioner MAY provision with a set of default protocol(s) or return
@@ -1406,7 +1406,7 @@ type DriverDeleteBucketRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// REQUIRED. The unique identifier for the existing backend bucket known to the Provisioner.
 	// To prevent abuse, this must be at most 2048 characters long, consisting of alphanumeric
-	// characters ([a-z0-9A-Z]), dashes (-), and dots (.).
+	// characters ([a-z0-9A-Z]), dashes (-), dots (.), underscores (_), and forward slash (/).
 	BucketId string `protobuf:"bytes,1,opt,name=bucket_id,json=bucketId,proto3" json:"bucket_id,omitempty"`
 	// OPTIONAL. Plugin specific parameters associated with the provisioned bucket.
 	Parameters    map[string]string `protobuf:"bytes,4,rep,name=parameters,proto3" json:"parameters,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
@@ -1823,7 +1823,7 @@ type DriverRevokeBucketAccessRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// REQUIRED. The unique identifier for the backend access account
 	// To prevent abuse, this must be at most 2048 characters long, consisting of alphanumeric
-	// characters ([a-z0-9A-Z]), dashes (-), and dots (.).
+	// characters ([a-z0-9A-Z]), dashes (-), dots (.), underscores (_), and forward slash (/).
 	AccountId string `protobuf:"bytes,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
 	// REQUIRED. The object storage protocol associated with the provisioned access.
 	Protocol *ObjectProtocol `protobuf:"bytes,2,opt,name=protocol,proto3" json:"protocol,omitempty"`
@@ -1953,7 +1953,7 @@ type DriverGrantBucketAccessRequest_AccessRequestedBucket struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// REQUIRED. The unique identifier for the backend bucket known to the Provisioner.
 	// To prevent abuse, this must be at most 2048 characters long, consisting of alphanumeric
-	// characters ([a-z0-9A-Z]), dashes (-), and dots (.).
+	// characters ([a-z0-9A-Z]), dashes (-), dots (.), underscores (_), and forward slash (/).
 	BucketId string `protobuf:"bytes,1,opt,name=bucket_id,json=bucketId,proto3" json:"bucket_id,omitempty"`
 	// REQUIRED. The read/write access mode that the Provisioner SHOULD provision for objects in
 	// the bucket associated with `bucket_id`. ANY means no access mode was requested for
@@ -2045,7 +2045,7 @@ type DriverGrantBucketAccessResponse_AccessGrantedBucket struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// REQUIRED. The unique identifier for the backend bucket known to the Provisioner.
 	// To prevent abuse, this must be at most 2048 characters long, consisting of alphanumeric
-	// characters ([a-z0-9A-Z]), dashes (-), and dots (.).
+	// characters ([a-z0-9A-Z]), dashes (-), dots (.), underscores (_), and forward slash (/).
 	BucketId string `protobuf:"bytes,1,opt,name=bucket_id,json=bucketId,proto3" json:"bucket_id,omitempty"`
 	// REQUIRED: EXACTLY one protocol bucket info result MUST be non-nil.
 	// The Provisioner MUST fill in all required bucket info for the requested protocol.
@@ -2106,6 +2106,8 @@ func (x *DriverGrantBucketAccessResponse_AccessGrantedBucket) GetBucketInfo() *B
 type DriverRevokeBucketAccessRequest_AccessedBucket struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// REQUIRED. The unique identifier for the backend bucket known to the Provisioner.
+	// To prevent abuse, this must be at most 2048 characters long, consisting of alphanumeric
+	// characters ([a-z0-9A-Z]), dashes (-), dots (.), underscores (_), and forward slash (/).
 	BucketId      string `protobuf:"bytes,1,opt,name=bucket_id,json=bucketId,proto3" json:"bucket_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
