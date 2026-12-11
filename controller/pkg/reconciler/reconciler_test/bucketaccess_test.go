@@ -17,6 +17,8 @@ limitations under the License.
 package reconciler_test
 
 import (
+	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -25,6 +27,7 @@ import (
 	"sigs.k8s.io/container-object-storage-interface/internal/bucketaccess"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	cosiapi "sigs.k8s.io/container-object-storage-interface/client/apis/objectstorage/v1alpha2"
@@ -191,8 +194,6 @@ func TestBucketAccessReconcile(t *testing.T) {
 
 		assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
 		status := access.Status
-		assert.False(t, *status.ReadyToUse)
-		assert.Nil(t, status.Error)
 		assert.Equal(t, "", status.AccountID)
 		assert.Equal(t,
 			[]cosiapi.AccessedBucket{
@@ -218,6 +219,8 @@ func TestBucketAccessReconcile(t *testing.T) {
 			},
 			status.Parameters,
 		)
+		// Controller initialization does not provision the access, so Provisioned stays
+		// Unknown/Reconciling until the Sidecar grants access.
 		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 			Type:    cosiapi.ProvisionedConditionType,
 			Status:  metav1.ConditionUnknown,
@@ -337,11 +340,25 @@ func TestBucketAccessReconcile(t *testing.T) {
 
 		assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
 		status := access.Status
-		assert.False(t, *status.ReadyToUse)
-		require.NotNil(t, status.Error)
-		assert.NotNil(t, status.Error.Time)
-		assert.NotContains(t, *status.Error.Message, "readwrite-bucket")
-		assert.Contains(t, *status.Error.Message, "readonly-bucket")
+		// retryable waiting error: Provisioned stays Unknown/Reconciling
+		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+			Type:    cosiapi.ProvisionedConditionType,
+			Status:  metav1.ConditionUnknown,
+			Reason:  "Reconciling",
+			Message: "Reconciling",
+		}, access.Status.Conditions)
+		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+			Type:    cosiapi.ProvisionFailedConditionType,
+			Status:  metav1.ConditionUnknown,
+			Reason:  "Reconciling",
+			Message: "Reconciling",
+		}, access.Status.Conditions)
+		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+			Type:    cosiapi.ResourcesValidatedConditionType,
+			Status:  metav1.ConditionUnknown,
+			Reason:  "Reconciling",
+			Message: "Reconciling",
+		}, access.Status.Conditions)
 		assert.Equal(t, "", status.AccountID)
 		assert.Empty(t, status.AccessedBuckets)
 		assert.Empty(t, status.DriverName)
@@ -400,11 +417,25 @@ func TestBucketAccessReconcile(t *testing.T) {
 
 		assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
 		status := access.Status
-		assert.False(t, *status.ReadyToUse)
-		require.NotNil(t, status.Error)
-		assert.NotNil(t, status.Error.Time)
-		assert.Contains(t, *status.Error.Message, "readwrite-bucket")
-		assert.NotContains(t, *status.Error.Message, "readonly-bucket")
+		// retryable waiting error: Provisioned stays Unknown/Reconciling
+		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+			Type:    cosiapi.ProvisionedConditionType,
+			Status:  metav1.ConditionUnknown,
+			Reason:  "Reconciling",
+			Message: "Reconciling",
+		}, access.Status.Conditions)
+		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+			Type:    cosiapi.ProvisionFailedConditionType,
+			Status:  metav1.ConditionUnknown,
+			Reason:  "Reconciling",
+			Message: "Reconciling",
+		}, access.Status.Conditions)
+		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+			Type:    cosiapi.ResourcesValidatedConditionType,
+			Status:  metav1.ConditionUnknown,
+			Reason:  "Reconciling",
+			Message: "Reconciling",
+		}, access.Status.Conditions)
 		assert.Equal(t, "", status.AccountID)
 		assert.Empty(t, status.AccessedBuckets)
 		assert.Empty(t, status.DriverName)
@@ -466,11 +497,24 @@ func TestBucketAccessReconcile(t *testing.T) {
 
 		assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
 		status := access.Status
-		assert.False(t, *status.ReadyToUse)
-		require.NotNil(t, status.Error)
-		assert.NotNil(t, status.Error.Time)
-		assert.Contains(t, *status.Error.Message,
-			"data integrity for deleting BucketClaim \"readonly-bucket\" is not guaranteed")
+		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+			Type:    cosiapi.ProvisionedConditionType,
+			Status:  metav1.ConditionFalse,
+			Reason:  cosiapi.ResourcesInvalidConditionReason,
+			Message: "data integrity for deleting BucketClaim \"readonly-bucket\" is not guaranteed",
+		}, access.Status.Conditions)
+		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+			Type:    cosiapi.ProvisionFailedConditionType,
+			Status:  metav1.ConditionUnknown, // TODO: should be False
+			Reason:  "Reconciling",
+			Message: "Reconciling",
+		}, access.Status.Conditions)
+		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+			Type:    cosiapi.ResourcesValidatedConditionType,
+			Status:  metav1.ConditionUnknown, // TODO: should be False
+			Reason:  "Reconciling",
+			Message: "Reconciling",
+		}, access.Status.Conditions)
 		assert.Equal(t, "", status.AccountID)
 		assert.Empty(t, status.AccessedBuckets)
 		assert.Empty(t, status.DriverName)
@@ -537,11 +581,24 @@ func TestBucketAccessReconcile(t *testing.T) {
 
 		assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
 		status := access.Status
-		assert.False(t, *status.ReadyToUse)
-		require.NotNil(t, status.Error)
-		assert.NotNil(t, status.Error.Time)
-		assert.Contains(t, *status.Error.Message, "does not support protocol")
-		assert.Contains(t, *status.Error.Message, "readonly-bucket")
+		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+			Type:    cosiapi.ProvisionedConditionType,
+			Status:  metav1.ConditionFalse,
+			Reason:  cosiapi.ResourcesInvalidConditionReason,
+			Message: "does not support protocol",
+		}, access.Status.Conditions)
+		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+			Type:    cosiapi.ProvisionFailedConditionType,
+			Status:  metav1.ConditionUnknown,
+			Reason:  "Reconciling",
+			Message: "Reconciling",
+		}, access.Status.Conditions)
+		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+			Type:    cosiapi.ResourcesValidatedConditionType,
+			Status:  metav1.ConditionUnknown, // TODO: should be False
+			Reason:  "Reconciling",
+			Message: "Reconciling",
+		}, access.Status.Conditions)
 		assert.Equal(t, "", status.AccountID)
 		assert.Empty(t, status.AccessedBuckets)
 		assert.Empty(t, status.DriverName)
@@ -585,10 +642,25 @@ func TestBucketAccessReconcile(t *testing.T) {
 
 		assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
 		status := access.Status
-		assert.False(t, *status.ReadyToUse)
-		require.NotNil(t, status.Error)
-		assert.NotNil(t, status.Error.Time)
-		assert.Contains(t, *status.Error.Message, "s3-class")
+		// retryable waiting error: Provisioned stays Unknown/Reconciling
+		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+			Type:    cosiapi.ProvisionedConditionType,
+			Status:  metav1.ConditionUnknown,
+			Reason:  "Reconciling",
+			Message: "Reconciling",
+		}, access.Status.Conditions)
+		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+			Type:    cosiapi.ProvisionFailedConditionType,
+			Status:  metav1.ConditionUnknown,
+			Reason:  "Reconciling",
+			Message: "Reconciling",
+		}, access.Status.Conditions)
+		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+			Type:    cosiapi.ResourcesValidatedConditionType,
+			Status:  metav1.ConditionUnknown,
+			Reason:  "Reconciling",
+			Message: "Reconciling",
+		}, access.Status.Conditions)
 		assert.Equal(t, "", status.AccountID)
 		assert.Empty(t, status.AccessedBuckets)
 		assert.Empty(t, status.DriverName)
@@ -635,10 +707,24 @@ func TestBucketAccessReconcile(t *testing.T) {
 
 		assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
 		status := access.Status
-		assert.False(t, *status.ReadyToUse)
-		require.NotNil(t, status.Error)
-		assert.NotNil(t, status.Error.Time)
-		assert.Contains(t, *status.Error.Message, "multi-bucket access")
+		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+			Type:    cosiapi.ProvisionedConditionType,
+			Status:  metav1.ConditionFalse,
+			Reason:  cosiapi.ResourcesInvalidConditionReason,
+			Message: "multi-bucket access",
+		}, access.Status.Conditions)
+		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+			Type:    cosiapi.ProvisionFailedConditionType,
+			Status:  metav1.ConditionUnknown,
+			Reason:  "Reconciling",
+			Message: "Reconciling",
+		}, access.Status.Conditions)
+		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+			Type:    cosiapi.ResourcesValidatedConditionType,
+			Status:  metav1.ConditionUnknown, // TODO: should be False
+			Reason:  "Reconciling",
+			Message: "Reconciling",
+		}, access.Status.Conditions)
 		assert.Equal(t, "", status.AccountID)
 		assert.Empty(t, status.AccessedBuckets)
 		assert.Empty(t, status.DriverName)
@@ -708,8 +794,6 @@ func TestBucketAccessReconcile(t *testing.T) {
 
 		assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
 		status := access.Status
-		assert.False(t, *status.ReadyToUse)
-		assert.Nil(t, status.Error)
 		assert.Equal(t, "", status.AccountID)
 		assert.Equal(t,
 			[]cosiapi.AccessedBucket{
@@ -730,6 +814,26 @@ func TestBucketAccessReconcile(t *testing.T) {
 			},
 			status.Parameters,
 		)
+		// Controller initialization does not provision the access, so Provisioned stays
+		// Unknown/Reconciling until the Sidecar grants access.
+		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+			Type:    cosiapi.ProvisionedConditionType,
+			Status:  metav1.ConditionUnknown,
+			Reason:  "Reconciling",
+			Message: "Reconciling",
+		}, access.Status.Conditions)
+		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+			Type:    cosiapi.ProvisionFailedConditionType,
+			Status:  metav1.ConditionUnknown,
+			Reason:  "Reconciling",
+			Message: "Reconciling",
+		}, access.Status.Conditions)
+		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+			Type:    cosiapi.ResourcesValidatedConditionType,
+			Status:  metav1.ConditionUnknown,
+			Reason:  "Reconciling",
+			Message: "Reconciling",
+		}, access.Status.Conditions)
 
 		assert.True(t, bucketaccess.ManagedBySidecar(access))                       // MUST hand off to sidecar
 		initialized, err := bucketaccess.SidecarRequirementsPresent(&access.Status) // MUST be fully initialized
@@ -777,11 +881,24 @@ func TestBucketAccessReconcile(t *testing.T) {
 
 		assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
 		status := access.Status
-		assert.False(t, *status.ReadyToUse)
-		require.NotNil(t, status.Error)
-		assert.NotNil(t, status.Error.Time)
-		assert.Contains(t, *status.Error.Message, "ReadWrite")
-		assert.Contains(t, *status.Error.Message, "readwrite-bucket")
+		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+			Type:    cosiapi.ProvisionedConditionType,
+			Status:  metav1.ConditionFalse,
+			Reason:  cosiapi.ResourcesInvalidConditionReason,
+			Message: "ReadWrite",
+		}, access.Status.Conditions)
+		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+			Type:    cosiapi.ProvisionFailedConditionType,
+			Status:  metav1.ConditionUnknown,
+			Reason:  "Reconciling",
+			Message: "Reconciling",
+		}, access.Status.Conditions)
+		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+			Type:    cosiapi.ResourcesValidatedConditionType,
+			Status:  metav1.ConditionUnknown, // TODO: should be False
+			Reason:  "Reconciling",
+			Message: "Reconciling",
+		}, access.Status.Conditions)
 		assert.Equal(t, "", status.AccountID)
 		assert.Empty(t, status.AccessedBuckets)
 		assert.Empty(t, status.DriverName)
@@ -833,10 +950,24 @@ func TestBucketAccessReconcile(t *testing.T) {
 
 		assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
 		status := access.Status
-		assert.False(t, *status.ReadyToUse)
-		require.NotNil(t, status.Error)
-		assert.NotNil(t, status.Error.Time)
-		assert.Contains(t, *status.Error.Message, "readwrite-bucket")
+		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+			Type:    cosiapi.ProvisionedConditionType,
+			Status:  metav1.ConditionFalse,
+			Reason:  cosiapi.ResourcesInvalidConditionReason,
+			Message: "readwrite-bucket",
+		}, access.Status.Conditions)
+		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+			Type:    cosiapi.ProvisionFailedConditionType,
+			Status:  metav1.ConditionUnknown,
+			Reason:  "Reconciling",
+			Message: "Reconciling",
+		}, access.Status.Conditions)
+		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+			Type:    cosiapi.ResourcesValidatedConditionType,
+			Status:  metav1.ConditionUnknown, // TODO: should be False
+			Reason:  "Reconciling",
+			Message: "Reconciling",
+		}, access.Status.Conditions)
 		assert.Equal(t, "", status.AccountID)
 		assert.Empty(t, status.AccessedBuckets)
 		assert.Empty(t, status.DriverName)
@@ -857,6 +988,177 @@ func TestBucketAccessReconcile(t *testing.T) {
 			assert.NotContains(t, rwClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
 			assert.NotContains(t, roClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
 		})
+	})
+
+	t.Run("bound Bucket does not exist", func(t *testing.T) {
+		access := baseAccess.DeepCopy()
+		access.Spec.BucketClaims = []cosiapi.BucketClaimAccess{
+			baseAccess.Spec.BucketClaims[0],
+		}
+		claim := baseReadWriteClaim.DeepCopy()
+		claim.Status.BoundBucketName = "missing-bucket"
+		// no Bucket named "missing-bucket" exists
+
+		bootstrapped := cositest.MustBootstrap(t,
+			access,
+			baseAccessClass.DeepCopy(),
+			claim,
+		)
+		r := accessReconcilerForClient(bootstrapped.Client)
+		ctx := bootstrapped.ContextWithLogger
+
+		res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: cositest.NsName(&baseAccess)})
+		assert.Error(t, err)
+		assert.ErrorIs(t, err, reconcile.TerminalError(nil))
+		assert.Empty(t, res)
+
+		access, _, _ = getAccessResources(bootstrapped)
+
+		assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
+		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+			Type:    cosiapi.ProvisionedConditionType,
+			Status:  metav1.ConditionFalse,
+			Reason:  cosiapi.ResourcesInvalidConditionReason,
+			Message: "has gone missing",
+		}, access.Status.Conditions)
+		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+			Type:    cosiapi.ProvisionFailedConditionType,
+			Status:  metav1.ConditionUnknown,
+			Reason:  "Reconciling",
+			Message: "Reconciling",
+		}, access.Status.Conditions)
+		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+			Type:    cosiapi.ResourcesValidatedConditionType,
+			Status:  metav1.ConditionUnknown, // TODO: should be False
+			Reason:  "Reconciling",
+			Message: "Reconciling",
+		}, access.Status.Conditions)
+		assert.Empty(t, access.Status.AccessedBuckets)
+		assert.False(t, bucketaccess.ManagedBySidecar(access)) // MUST NOT hand off to sidecar
+	})
+
+	t.Run("deletion sets Provisioned=False/Deleting", func(t *testing.T) {
+		bootstrapped := cositest.MustBootstrap(t,
+			baseAccess.DeepCopy(),
+			baseAccessClass.DeepCopy(),
+			baseReadWriteClaim.DeepCopy(),
+			baseReadOnlyClaim.DeepCopy(),
+		)
+		r := accessReconcilerForClient(bootstrapped.Client)
+		ctx := bootstrapped.ContextWithLogger
+
+		// Reconcile once so the protection finalizer is added and the referenced
+		// BucketClaims are marked. This errors (claims are not ready yet), which is fine.
+		_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: cositest.NsName(&baseAccess)})
+		require.Error(t, err)
+
+		initAccess, _, _ := getAccessResources(bootstrapped)
+		require.NoError(t, r.Delete(ctx, initAccess))
+
+		// Fail BucketClaim updates so deletion cleanup stops after the status update
+		// that sets Provisioned=False/Deleting, leaving the BucketAccess in place to
+		// observe. A successful controller deletion removes the finalizer and the
+		// BucketAccess itself, leaving no object to assert conditions on.
+		withWatch, ok := bootstrapped.Client.(client.WithWatch)
+		require.True(t, ok)
+		failingClient := interceptor.NewClient(withWatch, interceptor.Funcs{
+			Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+				if _, isClaim := obj.(*cosiapi.BucketClaim); isClaim {
+					return errors.New("fake BucketClaim update error")
+				}
+				return c.Update(ctx, obj, opts...)
+			},
+		})
+		deleteReconciler := &controller.BucketAccessReconciler{
+			Client: failingClient,
+			Scheme: failingClient.Scheme(),
+		}
+
+		res, err := deleteReconciler.Reconcile(ctx, ctrl.Request{NamespacedName: cositest.NsName(&baseAccess)})
+		assert.Error(t, err)
+		assert.NotErrorIs(t, err, reconcile.TerminalError(nil))
+		assert.Empty(t, res)
+
+		access, rwClaim, _ := getAccessResources(bootstrapped)
+		require.NotNil(t, access)
+		assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer) // deletion did not finish
+		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+			Type:    cosiapi.ProvisionedConditionType,
+			Status:  metav1.ConditionFalse,
+			Reason:  cosiapi.DeletingConditionReason,
+			Message: "BucketAccess is being deleted",
+		}, access.Status.Conditions)
+		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+			Type:    cosiapi.ProvisionFailedConditionType,
+			Status:  metav1.ConditionUnknown,
+			Reason:  "Reconciling",
+			Message: "Reconciling",
+		}, access.Status.Conditions)
+		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+			Type:    cosiapi.ResourcesValidatedConditionType,
+			Status:  metav1.ConditionUnknown,
+			Reason:  "Reconciling",
+			Message: "Reconciling",
+		}, access.Status.Conditions)
+		assert.Contains(t, rwClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation) // unmark failed
+	})
+
+	t.Run("Provisioned=True is not overwritten by a non-retryable error", func(t *testing.T) {
+		// Preset a fully-initialized, already-provisioned BucketAccess that the
+		// Controller has reclaimed via the management override annotation. The
+		// Controller must refuse to manage it, but that non-retryable error must
+		// not downgrade Provisioned=True: Provisioned is monotonic.
+		access := baseAccess.DeepCopy()
+		access.Annotations = map[string]string{cosiapi.ControllerManagementOverrideAnnotation: ""}
+		access.Status.DriverName = s3DriverName
+		access.Status.AuthenticationType = cosiapi.BucketAccessAuthenticationTypeKey
+		access.Status.AccessedBuckets = []cosiapi.AccessedBucket{
+			{BucketName: "some-bucket", BucketID: "some-id", BucketClaimName: "readwrite-bucket"},
+		}
+		access.Status.Conditions = []metav1.Condition{
+			{
+				Type:               cosiapi.ProvisionedConditionType,
+				Status:             metav1.ConditionTrue,
+				Reason:             cosiapi.SucceededConditionReason,
+				Message:            "BucketAccess provisioning succeeded",
+				LastTransitionTime: metav1.Now(),
+			},
+		}
+
+		bootstrapped := cositest.MustBootstrap(t,
+			access,
+			baseAccessClass.DeepCopy(),
+			baseReadWriteClaim.DeepCopy(),
+			baseReadOnlyClaim.DeepCopy(),
+		)
+		r := accessReconcilerForClient(bootstrapped.Client)
+		ctx := bootstrapped.ContextWithLogger
+
+		res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: cositest.NsName(&baseAccess)})
+		assert.Error(t, err)
+		assert.ErrorContains(t, err, "should be managed by COSI Sidecar")
+		assert.ErrorIs(t, err, reconcile.TerminalError(nil))
+		assert.Empty(t, res)
+
+		access, _, _ = getAccessResources(bootstrapped)
+		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+			Type:    cosiapi.ProvisionedConditionType,
+			Status:  metav1.ConditionTrue, // MONOTONIC! Do not revert here
+			Reason:  cosiapi.SucceededConditionReason,
+			Message: "BucketAccess provisioning succeeded",
+		}, access.Status.Conditions)
+		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+			Type:    cosiapi.ProvisionFailedConditionType,
+			Status:  metav1.ConditionUnknown,
+			Reason:  "Reconciling",
+			Message: "Reconciling",
+		}, access.Status.Conditions)
+		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+			Type:    cosiapi.ResourcesValidatedConditionType,
+			Status:  metav1.ConditionUnknown,
+			Reason:  "Reconciling",
+			Message: "Reconciling",
+		}, access.Status.Conditions)
 	})
 
 	// TODO: deletion test where another bucketaccess is referencing one of the claims
