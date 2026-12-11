@@ -10,9 +10,27 @@ spec:
   - name: driverNamespace
     value: ($values.driverNamespace)
   try:
-  - assert:
+  - assert: # BucketClaim reaches Provisioned state
       timeout: 120s
       file: resources/bucket-claim-assert.yaml
+  - script: # Get BucketClaim details
+      env:
+        - name: NAMESPACE
+          value: ($namespace)
+      content: kubectl get bucketclaim "$NAMESPACE" --namespace "$NAMESPACE" --output=json
+      outputs:
+        - name: bclaim
+          value: (json_parse($stdout))
+  - assert: # Bucket is provisioned
+      timeout: 30s
+      resource:
+        apiVersion: objectstorage.k8s.io/v1alpha2
+        kind: Bucket
+        metadata:
+          name: ($bclaim.status.boundBucketName)
+        status:
+          (conditions[?type == 'Provisioned']): # filter array to keep only type=='Provisioned'
+          - status: 'True' # assert a single element with status 'True'
   catch:
   - describe:
       apiVersion: objectstorage.k8s.io/v1alpha2
