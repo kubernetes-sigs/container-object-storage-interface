@@ -71,11 +71,10 @@ shell-lint: shellcheck
 	$(SHELLCHECK) $(shell git ls-files -- '*.sh' ':(exclude)vendor/*')
 
 .PHONY: govulncheck-lint
-govulncheck-lint: govulncheck-lint.root govulncheck-lint.client govulncheck-lint.proto ## Scan all Go modules for known vulnerabilities (slow; suggest `make -k`)
-govulncheck-lint.root: govulncheck
-	GOTOOLCHAIN=local $(GOVULNCHECK) ./...
-govulncheck-lint.%: govulncheck FORCE
-	cd $* && GOTOOLCHAIN=local $(GOVULNCHECK) ./...
+govulncheck-lint: govulncheck ## Scan all Go modules for known vulnerabilities (slow; suggest `make -k`)
+	$(GOVULNCHECK) ./...
+	cd client && $(GOVULNCHECK) ./...
+	cd proto && $(GOVULNCHECK) ./...
 
 .PHONY: lint-fix
 lint-fix: golangci-lint-fix ## Run all linters and perform fixes where possible (suggest `make -k`)
@@ -102,11 +101,10 @@ clobber: ## Clean build environment and cached tools
 
 ##@ Development (Advanced)
 
-.PHONY: prebuild .gen .doc-vendor
+.PHONY: prebuild .gen
 .gen: generate codegen # can be done in parallel with 'make -j'
-.doc-vendor: docs vendor # can be done in parallel
 .NOTPARALLEL: prebuild # codegen must be finished before fmt
-prebuild: .gen fmt .doc-vendor ## Run all pre-build prerequisite steps (faster with 'make -j')
+prebuild: vendor fmt .gen docs ## Run all pre-build prerequisite steps (faster with 'make -j')
 
 CACHE ?= $(CURDIR)/.cache
 $(CACHE):
@@ -166,11 +164,13 @@ docs.serve: generate mdbook docs ## Serve locally built docs
 	cd docs; $(MDBOOK) serve --port $(MDBOOK_PORT)
 
 .PHONY: vendor
-vendor: tidy.client tidy.proto ## Update go vendor dir
+vendor: # tidy.client tidy.proto ## Update go vendor dir
 	go mod tidy
-	go mod vendor
-tidy.%: FORCE
-	cd $* && go mod tidy
+	go work sync
+	go work vendor
+	cd client && go mod tidy
+	cd proto && go mod tidy
+	go mod tidy
 
 .PHONY: test-e2e
 test-e2e: chainsaw ## Run the purely functional chainsaw e2e suite against the current kubectl context (requires controller, sample driver, and S3 backend already deployed - see docs/src/developing/core.md)
@@ -213,9 +213,9 @@ CHAINSAW_VERSION         ?= v0.2.15
 CONTROLLER_TOOLS_VERSION ?= v0.20.1
 CRD_REF_DOCS_VERSION     ?= v0.2.0
 GOLANGCI_LINT_VERSION    ?= v2.11.4
-GOVULNCHECK_VERSION      ?= v1.10.0
+GOVULNCHECK_VERSION      ?= v1.11.0
 HADOLINT_VERSION         ?= v2.14.0
-KUBEAPI_LINT_VERSION     ?= v0.0.0-20260320123815-c9b9b51b278a
+KUBEAPI_LINT_VERSION     ?= v0.0.0-20261030144752-d90122c89087
 KUSTOMIZE_VERSION        ?= v5.8.1
 MDBOOK_VERSION           ?= v0.4.47
 SHELLCHECK_VERSION       ?= v0.11.0
@@ -243,15 +243,7 @@ $(GOLANGCI_LINT)-$(GOLANGCI_LINT_VERSION): $(TOOLBIN)
 .PHONY: govulncheck
 govulncheck: $(GOVULNCHECK)-$(GOVULNCHECK_VERSION)
 $(GOVULNCHECK)-$(GOVULNCHECK_VERSION): $(TOOLBIN)
-	@[ -f "$(GOVULNCHECK)-$(GOVULNCHECK_VERSION)" ] || { \
-		set -e; \
-		package=golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ; \
-		echo "Downloading $${package}" ; \
-		rm -f $(GOVULNCHECK) || true ; \
-		GOBIN=$(TOOLBIN) GOTOOLCHAIN=local go install $${package} ; \
-		mv $(GOVULNCHECK) $(GOVULNCHECK)-$(GOVULNCHECK_VERSION) ; \
-	}
-	ln -sf $(GOVULNCHECK)-$(GOVULNCHECK_VERSION) $(GOVULNCHECK)
+	$(call go-install-tool,$(GOVULNCHECK),golang.org/x/vuln/cmd/govulncheck,$(GOVULNCHECK_VERSION))
 
 .PHONY: kube-api-linter
 kube-api-linter: $(KUBEAPI_LINT)-$(KUBEAPI_LINT_VERSION)
@@ -283,7 +275,7 @@ set -e; \
 package=$(2)@$(3) ;\
 echo "Downloading $${package}" ;\
 rm -f $(1) || true ;\
-GOBIN=$(TOOLBIN) go install $${package} ;\
+GOBIN=$(TOOLBIN) GOWORK="off" go install $${package} ;\
 mv $(1) $(1)-$(3) ;\
 } ;\
 ln -sf $(1)-$(3) $(1)

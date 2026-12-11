@@ -6,3 +6,5 @@ release-tools
 .idea
 travis.yml
 .cache
+go.work.sum
+!vendor/*
