@@ -32,6 +32,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	ctrlutil "sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	ctrlpredicate "sigs.k8s.io/controller-runtime/pkg/predicate"
@@ -143,8 +144,7 @@ func (r *BucketReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 // SetupWithManager sets up the controller with the Manager.
 func (r *BucketReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&cosiapi.Bucket{}).
-		WithEventFilter(
+		For(&cosiapi.Bucket{}, builder.WithPredicates(
 			ctrlpredicate.And(
 				driverNameMatchesPredicate(r.DriverInfo.Name), // only opt in to reconciles with matching driver name
 				ctrlpredicate.Or(
@@ -159,7 +159,7 @@ func (r *BucketReconciler) SetupWithManager(mgr ctrl.Manager) error {
 					cosipredicate.ProtectionFinalizerRemoved(r.Scheme),     // re-add protection finalizer if removed
 				),
 			),
-		).
+		)).
 		Named("bucket").
 		Complete(r)
 }
