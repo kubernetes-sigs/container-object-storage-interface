@@ -110,6 +110,10 @@ func (r *BucketAccessReconciler) Reconcile(ctx context.Context, req ctrl.Request
 // in the same namespace that reference it. It is only a lookup key for client.MatchingFields.
 const bucketClaimNameIndexerField = "spec.bucketClaims.bucketClaimName"
 
+// bucketAccessClassNameIndexerField names the cache index that maps a BucketAccessClass name to the
+// BucketAccesses that reference it. It is only a lookup key for client.MatchingFields.
+const bucketAccessClassNameIndexerField = "spec.bucketAccessClassName"
+
 // SetupWithManager sets up the controller with the Manager.
 func (r *BucketAccessReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	// Index BucketAccesses by the name of each referenced BucketClaim so a BucketClaim event can find
@@ -134,6 +138,22 @@ func (r *BucketAccessReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		return err
 	}
 
+	// Index BucketAccesses by BucketAccessClass name so a BucketAccessClass event can find the
+	// BucketAccesses that reference it.
+	err = mgr.GetFieldIndexer().IndexField(
+		context.Background(), &cosiapi.BucketAccess{}, bucketAccessClassNameIndexerField,
+		func(o client.Object) []string {
+			access, ok := o.(*cosiapi.BucketAccess)
+			if !ok || access.Spec.BucketAccessClassName == "" {
+				return nil
+			}
+			return []string{access.Spec.BucketAccessClassName}
+		},
+	)
+	if err != nil {
+		return err
+	}
+
 	return ctrl.NewControllerManagedBy(mgr).
 		// Prefer WithPredicates() over WithEventFilter().
 		// Event filters gate all watched kinds whereas predicates are per-kind.
@@ -152,7 +172,6 @@ func (r *BucketAccessReconciler) SetupWithManager(mgr ctrl.Manager) error {
 				),
 			),
 		)).
-		Named("bucketaccess").
 		// Enqueue BucketAccesses waiting on a BucketClaim when the claim's readiness changes.
 		// A BucketClaim is ready only when its Bucket is ready, so watching BucketClaims is enough.
 		Watches(
@@ -160,7 +179,48 @@ func (r *BucketAccessReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			handler.EnqueueRequestsFromMapFunc(r.mapBucketClaimToWaitingBucketAccesses),
 			builder.WithPredicates(cosipredicate.BucketClaimReadinessStatusChanged(r.Scheme)),
 		).
+		Watches(
+			&cosiapi.BucketAccessClass{},
+			handler.EnqueueRequestsFromMapFunc(r.mapBucketAccessClassToWaitingBucketAccesses),
+			builder.WithPredicates(cosipredicate.AnyCreate()),
+		).
+		Named("bucketaccess").
 		Complete(r)
+}
+
+// mapBucketAccessClassToWaitingBucketAccesses is a handler.MapFunc that, given a BucketAccessClass
+// event, returns a reconcile.Request for each BucketAccess that is waiting on that BucketAccessClass.
+func (r *BucketAccessReconciler) mapBucketAccessClassToWaitingBucketAccesses(
+	ctx context.Context, obj client.Object,
+) []reconcile.Request {
+	logger := ctrl.LoggerFrom(ctx)
+
+	class, ok := obj.(*cosiapi.BucketAccessClass)
+	if !ok {
+		logger.Error(nil, "received non-BucketAccessClass object", "obj", obj)
+		return nil
+	}
+
+	logger = logger.WithValues("bucketAccessClassName", class.Name)
+
+	accesses := &cosiapi.BucketAccessList{}
+	if err := r.List(ctx, accesses, client.MatchingFields{bucketAccessClassNameIndexerField: class.Name}); err != nil {
+		logger.Error(err, "failed to list BucketAccesses for BucketAccessClass")
+		return nil
+	}
+
+	var requests []reconcile.Request
+	for i := range accesses.Items {
+		access := &accesses.Items[i]
+		if bucketaccess.ManagedBySidecar(access) {
+			logger.V(2).Info("BucketAccess is not waiting on BucketAccessClass", "access", client.ObjectKeyFromObject(access))
+			continue
+		}
+
+		logger.V(2).Info("BucketAccess is waiting on BucketAccessClass", "access", client.ObjectKeyFromObject(access))
+		requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(access)})
+	}
+	return requests
 }
 
 // mapBucketClaimToWaitingBucketAccesses is a handler.MapFunc that, given a BucketClaim event, returns a
@@ -284,12 +344,10 @@ func (r *BucketAccessReconciler) reconcile(
 	}
 	if err := r.Get(ctx, classNsName, class); err != nil {
 		if kerrors.IsNotFound(err) {
-			// TODO: for now, return an error and allow the controller to exponential backoff
-			// until the access class exists. in the future, optimize this by adding a
-			// access class reconciler that enqueues requests for BucketAccesses that reference the
-			// class and aren't yet passed to the sidecar.
+			// Stop reconciliation and wait for the BucketAccessClass to be created.
 			logger.Error(err, "BucketAccessClass not found")
-			return err
+			return cosierr.NonRetryableError(
+				fmt.Errorf("BucketAccessClass %q not found", access.Spec.BucketAccessClassName))
 		}
 		logger.Error(err, "failed to get BucketAccessClass")
 		return err

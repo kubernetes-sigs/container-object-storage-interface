@@ -310,3 +310,71 @@ func Test_mapBucketClaimToWaitingBucketAccesses(t *testing.T) {
 		assert.Equal(t, []reconcile.Request{newReq("ns-a", "access-1")}, requests)
 	})
 }
+
+func Test_mapBucketAccessClassToWaitingBucketAccesses(t *testing.T) {
+	baseClass := cosiapi.BucketAccessClass{ObjectMeta: meta.ObjectMeta{Name: "s3-class"}}
+	newWaitingAccess := func(namespace, name, className string) *cosiapi.BucketAccess {
+		return &cosiapi.BucketAccess{
+			ObjectMeta: meta.ObjectMeta{Namespace: namespace, Name: name},
+			Spec: cosiapi.BucketAccessSpec{
+				BucketAccessClassName: className,
+				BucketClaims:          []cosiapi.BucketClaimAccess{{BucketClaimName: "claim-1"}},
+			},
+		}
+	}
+	newReq := func(namespace, name string) reconcile.Request {
+		return reconcile.Request{NamespacedName: types.NamespacedName{Namespace: namespace, Name: name}}
+	}
+
+	t.Run("non-BucketAccessClass object is ignored", func(t *testing.T) {
+		bootstrapped := cositest.MustBootstrap(t, newWaitingAccess("ns-a", "access-1", "s3-class"))
+		r := &BucketAccessReconciler{Client: bootstrapped.Client, Scheme: bootstrapped.Client.Scheme()}
+		require.NoError(t, r.SetupWithManager(bootstrapped.Manager))
+		ctx := bootstrapped.ContextWithLogger
+		class := &cosiapi.BucketClass{ObjectMeta: meta.ObjectMeta{Name: "s3-class"}}
+
+		assert.Empty(t, r.mapBucketAccessClassToWaitingBucketAccesses(ctx, class))
+	})
+
+	t.Run("access managed by Sidecar is ignored", func(t *testing.T) {
+		sidecarManaged := newWaitingAccess("ns-a", "access-1", "s3-class")
+		sidecarManaged.Status.DriverName = "cosi.s3.internal" // handed off to Sidecar
+		bootstrapped := cositest.MustBootstrap(t, sidecarManaged)
+		r := &BucketAccessReconciler{Client: bootstrapped.Client, Scheme: bootstrapped.Client.Scheme()}
+		require.NoError(t, r.SetupWithManager(bootstrapped.Manager))
+		ctx := bootstrapped.ContextWithLogger
+
+		assert.Empty(t, r.mapBucketAccessClassToWaitingBucketAccesses(ctx, baseClass.DeepCopy()))
+	})
+
+	t.Run("accesses waiting on class across namespaces", func(t *testing.T) {
+		bootstrapped := cositest.MustBootstrap(t,
+			newWaitingAccess("ns-a", "access-1", "s3-class"),
+			newWaitingAccess("ns-b", "access-2", "s3-class"),
+		)
+		r := &BucketAccessReconciler{Client: bootstrapped.Client, Scheme: bootstrapped.Client.Scheme()}
+		require.NoError(t, r.SetupWithManager(bootstrapped.Manager))
+		ctx := bootstrapped.ContextWithLogger
+
+		requests := r.mapBucketAccessClassToWaitingBucketAccesses(ctx, baseClass.DeepCopy())
+
+		assert.ElementsMatch(t, []reconcile.Request{
+			newReq("ns-a", "access-1"),
+			newReq("ns-b", "access-2"),
+		}, requests)
+	})
+
+	t.Run("accesses for other classes are ignored", func(t *testing.T) {
+		bootstrapped := cositest.MustBootstrap(t,
+			newWaitingAccess("ns-a", "access-1", "s3-class"),
+			newWaitingAccess("ns-a", "access-2", "gcs-class"),
+		)
+		r := &BucketAccessReconciler{Client: bootstrapped.Client, Scheme: bootstrapped.Client.Scheme()}
+		require.NoError(t, r.SetupWithManager(bootstrapped.Manager))
+		ctx := bootstrapped.ContextWithLogger
+
+		requests := r.mapBucketAccessClassToWaitingBucketAccesses(ctx, baseClass.DeepCopy())
+
+		assert.Equal(t, []reconcile.Request{newReq("ns-a", "access-1")}, requests)
+	})
+}
