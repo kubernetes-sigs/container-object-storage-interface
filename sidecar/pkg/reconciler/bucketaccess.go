@@ -332,8 +332,8 @@ const (
 
 var accountIDPattern = regexp.MustCompile(accountIDPatternStr)
 
-// validateAccountID checks an account ID against the length and character constraints shared by
-// the account_id fields of the DriverGenerateBucketAccessId and DriverGrantBucketAccess RPCs.
+// validateAccountID checks a driver-generated account ID (DriverGenerateBucketAccessId) against the
+// length and character constraints (see proto/spec.md).
 // Checking here reports a non-conforming driver ID as a driver bug, rather than letting it surface
 // later as an API server rejection of the status write.
 func validateAccountID(id string) error {

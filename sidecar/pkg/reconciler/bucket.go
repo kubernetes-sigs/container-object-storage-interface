@@ -56,8 +56,8 @@ const (
 
 var bucketIDPattern = regexp.MustCompile(bucketIDPatternStr)
 
-// validateBucketID checks a bucket ID against the length and character constraints shared by the
-// bucket_id fields of the DriverGenerateBucketId and DriverCreateBucket RPCs (see proto/spec.md).
+// validateBucketID checks a driver-generated bucket ID (DriverGenerateBucketId) against the length
+// and character constraints (see proto/spec.md).
 // Checking here reports a non-conforming driver ID as a driver bug, rather than letting it surface
 // later as an API server rejection of the status write.
 func validateBucketID(id string) error {
