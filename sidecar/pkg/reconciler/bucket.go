@@ -22,12 +22,13 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
-	"time"
 
 	"github.com/go-logr/logr"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
@@ -105,38 +106,55 @@ func (r *BucketReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 	}
 
 	err := r.reconcile(ctx, logger, bucket)
-	if err != nil {
-		// Record any error as a timestamped error in the status.
-		if bucket.Status.ReadyToUse == nil {
-			bucket.Status.ReadyToUse = ptr.To(false)
-		}
-		bucket.Status.Error = cosiapi.NewTimestampedError(time.Now(), err.Error())
-		if updErr := r.Status().Update(ctx, bucket); updErr != nil {
-			logger.Error(err, "failed to update Bucket status after reconcile error", "updateError", updErr)
-			// If status update fails, we must retry the error regardless of the reconcile return.
-			// The reconcile needs to run again to make sure the status is eventually updated.
-			return reconcile.Result{}, err
-		}
+	if err == nil { // NO ERROR
+		return reconcile.Result{}, nil
+	}
 
-		if errors.Is(err, cosierr.NonRetryableError(nil)) {
-			return reconcile.Result{}, reconcile.TerminalError(err)
-		}
+	cosiErr := &cosierr.CosiError{}
+	if !errors.As(err, &cosiErr) {
 		return reconcile.Result{}, err
 	}
 
-	// On success, clear any errors in the status.
-	if bucket.Status.Error != nil && bucket.DeletionTimestamp.IsZero() {
-		if bucket.Status.ReadyToUse == nil {
-			bucket.Status.ReadyToUse = ptr.To(false)
+	if reason, ok := cosiErr.ConditionReason(); ok {
+		// When error has ConditionReason set, apply appropriate Condition Reasons.
+		conds := []metav1.Condition{}
+
+		if !cosiErr.Retryable() {
+			// Apply Provisioned=False when a non-retryable error occurs to inform users that
+			// reconciliation cannot succeed with this COSI/driver version.
+			conds = append(conds, metav1.Condition{
+				Type:    cosiapi.ProvisionedConditionType,
+				Status:  metav1.ConditionFalse,
+				Reason:  reason,
+				Message: err.Error(),
+			})
+		} else {
+			// Apply Provisioned=Unknown when a retryable errors occurs to inform users why the
+			// latest reconcile failed. They can decide whether the failure requires action.
+			conds = append(conds, metav1.Condition{
+				Type:    cosiapi.ProvisionedConditionType,
+				Status:  metav1.ConditionUnknown,
+				Reason:  reason,
+				Message: err.Error(),
+			})
 		}
-		bucket.Status.Error = nil
-		if err := r.Status().Update(ctx, bucket); err != nil {
-			logger.Error(err, "failed to update BucketClaim status after reconcile success")
-			// Retry the reconcile so status can be updated eventually.
-			return reconcile.Result{}, err
+
+		// TODO: update ProvisionFailed condition here when reason is DriverError
+
+		if conditions.SetStatusConditions(&bucket.Status.Conditions, conds...) {
+			if bucket.Status.ReadyToUse == nil {
+				bucket.Status.ReadyToUse = ptr.To(false)
+			}
+			if updErr := r.Status().Update(ctx, bucket); updErr != nil {
+				logger.Error(err, "failed to update Bucket conditions after non-retryable driver error", "updateError", updErr)
+				return reconcile.Result{}, err // reconcile needs to run again to ensure status is eventually updated
+			}
 		}
 	}
 
+	if !cosiErr.Retryable() {
+		return reconcile.Result{}, reconcile.TerminalError(err)
+	}
 	return reconcile.Result{}, err
 }
 
@@ -189,24 +207,18 @@ func (r *BucketReconciler) reconcile(ctx context.Context, logger logr.Logger, bu
 	// BucketClaim is deleting, but Bucket not marked for deletion
 	if _, claimDeleting := bucket.Annotations[cosiapi.BucketClaimBeingDeletedAnnotation]; claimDeleting {
 		logger.Info("not reconciling Bucket whose BucketClaim is being deleted")
-		bucket.Status.ReadyToUse = ptr.To(false)
-		bucket.Status.Error = nil // previous error is no longer relevant
-		if err := r.Status().Update(ctx, bucket); err != nil {
-			logger.Error(err, "failed to update Bucket status before deletion")
-			return fmt.Errorf("failed to update Bucket status before deletion: %w", err)
-		}
-		return nil
+		return cosierr.NonRetryableResourcesInvalidError(fmt.Errorf("not reconciling Bucket whose BucketClaim is being deleted"))
 	}
 
 	requiredProtos, err := objectProtocolListFromApiList(bucket.Spec.Protocols)
 	if err != nil {
 		logger.Error(err, "failed to parse protocol list")
-		return cosierr.NonRetryableError(err)
+		return cosierr.NonRetryableResourcesInvalidError(err)
 	}
 
 	if err := validateDriverSupportsProtocols(r.DriverInfo, requiredProtos); err != nil {
 		logger.Error(err, "protocol(s) are unsupported")
-		return cosierr.NonRetryableError(err)
+		return cosierr.NonRetryableResourcesInvalidError(err)
 	}
 
 	isStaticProvisioning := bucket.Spec.ExistingBucketID != ""
@@ -222,7 +234,7 @@ func (r *BucketReconciler) reconcile(ctx context.Context, logger logr.Logger, bu
 	// resource, which must not happen for a Bucket that can never be provisioned.
 	if err := validateBucketClaimRef(bucket.Spec.BucketClaimRef, isStaticProvisioning); err != nil {
 		logger.Error(err, "bucketClaimRef is invalid")
-		return cosierr.NonRetryableError(err)
+		return cosierr.NonRetryableResourcesInvalidError(err)
 	}
 
 	didAdd := ctrlutil.AddFinalizer(bucket, cosiapi.ProtectionFinalizer)
@@ -259,7 +271,7 @@ func (r *BucketReconciler) reconcile(ctx context.Context, logger logr.Logger, bu
 	if bucketID == "" {
 		// Having a bucketId is a hard requirement for provisioning.
 		logger.Error(nil, "internal error: no bucket ID determined before provisioning")
-		return cosierr.NonRetryableError(
+		return cosierr.NonRetryableInternalError(
 			fmt.Errorf("internal error: no bucket ID determined before provisioning"))
 	}
 
@@ -291,21 +303,27 @@ func (r *BucketReconciler) reconcile(ctx context.Context, logger logr.Logger, bu
 
 	if len(provisionedBucket.supportedProtos) == 0 {
 		logger.Error(nil, "created bucket supports no protocols")
-		return cosierr.NonRetryableError(fmt.Errorf("created bucket supports no protocols"))
+		return cosierr.NonRetryableDriverError(fmt.Errorf("created bucket supports no protocols"))
 	}
 
 	if err := validateBucketSupportsProtocols(provisionedBucket.supportedProtos, bucket.Spec.Protocols); err != nil {
 		logger.Error(err, "bucket required protocols missing")
-		return cosierr.NonRetryableError(fmt.Errorf("bucket required protocols missing: %w", err))
+		return cosierr.NonRetryableDriverError(fmt.Errorf("bucket required protocols missing: %w", err))
 	}
 
-	bucket.Status.ReadyToUse = ptr.To(true)
 	bucket.Status.Protocols = provisionedBucket.supportedProtos
 	bucket.Status.BucketInfo = provisionedBucket.allProtoBucketInfo
-	bucket.Status.Error = nil
+	provisionedCond := metav1.Condition{
+		Type:    cosiapi.ProvisionedConditionType,
+		Status:  metav1.ConditionTrue,
+		Reason:  cosiapi.SucceededConditionReason,
+		Message: "Bucket provisioning succeeded",
+	}
+	bucket.Status.ReadyToUse = ptr.To(true) // TODO: remove when the BucketClaim controller no longer relies on this
+	conditions.SetStatusConditions(&bucket.Status.Conditions, provisionedCond)
 	if err := r.Status().Update(ctx, bucket); err != nil {
-		logger.Error(err, "failed to update Bucket status after successful bucket creation")
-		return fmt.Errorf("failed to update Bucket status after successful bucket creation: %w", err)
+		logger.Error(err, "failed to update Bucket status after successful bucket provisioning")
+		return fmt.Errorf("failed to update Bucket status after successful bucket provisioning: %w", err)
 	}
 
 	return nil
@@ -381,12 +399,12 @@ func (r *BucketReconciler) reconcileDelete(
 // empty string when it holds none and the driver must generate one. `status.bucketID` takes precedence
 // over `spec.existingBucketID`.
 func getBucketIdIfSet(bucket *cosiapi.Bucket) (string, error) {
-	if bucket.Status.BucketID == "" && ptr.Deref(bucket.Status.ReadyToUse, false) {
+	prov := meta.FindStatusCondition(bucket.Status.Conditions, cosiapi.ProvisionedConditionType)
+	if prov != nil && prov.Status == metav1.ConditionTrue && bucket.Status.BucketID == "" {
 		// A Bucket that has not been assigned an ID cannot have been provisioned, so this sidecar
-		// never writes this combination. Since COSI cannot tell how this situation came about,
-		// return a NonRetryableError.
-		return "", cosierr.NonRetryableError(
-			fmt.Errorf("invalid Bucket status: readyToUse is true but no bucket ID is assigned"))
+		// never writes this combination.
+		return "", cosierr.NonRetryableInternalError( // call this an internal error, but true cause is ambiguous
+			fmt.Errorf("invalid Bucket status: provisioned is true but no bucket ID is assigned"))
 	}
 
 	if bucket.Status.BucketID != "" {
@@ -454,20 +472,20 @@ func (r *BucketReconciler) generateBucketID(
 		if rpcErrorIsRetryable(status.Code(err)) {
 			return "", err
 		}
-		return "", cosierr.NonRetryableError(err)
+		return "", cosierr.NonRetryableDriverError(err)
 	}
 
 	if resp.BucketId == "" {
 		logger.Error(nil, "generated bucket ID missing")
 		// driver behavior is unlikely to change if the request is retried
-		return "", cosierr.NonRetryableError(fmt.Errorf("generated bucket ID missing"))
+		return "", cosierr.NonRetryableDriverError(fmt.Errorf("generated bucket ID missing"))
 	}
 
 	if err := validateBucketID(resp.BucketId); err != nil {
 		// A driver that returns a non-conforming ID will keep returning it, and the ID would
 		// otherwise surface later as an API server rejection of the status write.
 		logger.Error(err, "generated bucket ID is invalid", "bucketID", resp.BucketId)
-		return "", cosierr.NonRetryableError(err)
+		return "", cosierr.NonRetryableDriverError(err)
 	}
 
 	return resp.BucketId, nil
@@ -503,20 +521,20 @@ func (r *BucketReconciler) dynamicProvision(
 		if rpcErrorIsRetryable(status.Code(err)) {
 			return nil, err
 		}
-		return nil, cosierr.NonRetryableError(err)
+		return nil, cosierr.NonRetryableDriverError(err)
 	}
 
 	protoResp := resp.BucketInfo
 	if protoResp == nil {
 		logger.Error(nil, "created bucket protocol response missing")
-		return nil, cosierr.NonRetryableError(fmt.Errorf("created bucket protocol response missing"))
+		return nil, cosierr.NonRetryableDriverError(fmt.Errorf("created bucket protocol response missing"))
 	}
 
 	var noValidation *translator.ValidationConfig = nil
 	supportedProtos, allBucketInfo, err := translator.BucketInfoToApi(protoResp, noValidation)
 	if err != nil {
 		logger.Error(nil, "errors translating bucket info")
-		return nil, cosierr.NonRetryableError(err)
+		return nil, cosierr.NonRetryableDriverError(err) // could be translation issue, but most likely driver
 	}
 
 	details = &provisionedBucketDetails{
@@ -557,20 +575,20 @@ func (r *BucketReconciler) staticProvision(
 		if rpcErrorIsRetryable(status.Code(err)) {
 			return nil, err
 		}
-		return nil, cosierr.NonRetryableError(err)
+		return nil, cosierr.NonRetryableDriverError(err)
 	}
 
 	protoResp := resp.BucketInfo
 	if protoResp == nil {
 		logger.Error(nil, "existing bucket protocol response missing")
-		return nil, cosierr.NonRetryableError(fmt.Errorf("existing bucket protocol response missing"))
+		return nil, cosierr.NonRetryableDriverError(fmt.Errorf("existing bucket protocol response missing"))
 	}
 
 	var noValidation *translator.ValidationConfig = nil
 	supportedProtos, allBucketInfo, err := translator.BucketInfoToApi(protoResp, noValidation)
 	if err != nil {
 		logger.Error(err, "errors translating existing bucket info")
-		return nil, cosierr.NonRetryableError(err)
+		return nil, cosierr.NonRetryableDriverError(err)
 	}
 
 	return &provisionedBucketDetails{

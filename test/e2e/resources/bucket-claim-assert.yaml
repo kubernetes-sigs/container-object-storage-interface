@@ -4,3 +4,4 @@ metadata:
   name: ($namespace)
 status:
   readyToUse: true
+  (boundBucketName != ""): true
