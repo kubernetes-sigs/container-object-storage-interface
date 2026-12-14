@@ -20,11 +20,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/go-logr/logr"
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
-	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
@@ -72,44 +72,55 @@ func (r *BucketClaimReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	}
 
 	err := r.reconcile(ctx, logger, claim)
-	if err != nil {
-		statusChanged := false
-		if claim.Status.ReadyToUse == nil {
-			claim.Status.ReadyToUse = ptr.To(false)
-			statusChanged = true
-		}
-		message := err.Error()
-		if claim.Status.Error == nil || claim.Status.Error.Time == nil ||
-			claim.Status.Error.Message == nil || *claim.Status.Error.Message != message {
-			claim.Status.Error = cosiapi.NewTimestampedError(time.Now(), message)
-			statusChanged = true
-		}
-		if statusChanged {
-			if updErr := r.Status().Update(ctx, claim); updErr != nil {
-				logger.Error(err, "failed to update BucketClaim status after reconcile error", "updateError", updErr)
-				return reconcile.Result{}, err
-			}
-		}
+	if err == nil { // NO ERROR
+		return reconcile.Result{}, nil
+	}
 
-		if errors.Is(err, cosierr.NonRetryableError(nil)) {
-			return reconcile.Result{}, reconcile.TerminalError(err)
-		}
+	cosiErr := &cosierr.CosiError{}
+	if !errors.As(err, &cosiErr) {
 		return reconcile.Result{}, err
 	}
 
-	// On success, clear any errors in the status.
-	if claim.Status.Error != nil && claim.DeletionTimestamp.IsZero() {
-		if claim.Status.ReadyToUse == nil {
-			claim.Status.ReadyToUse = ptr.To(false)
+	if reason, ok := cosiErr.ConditionReason(); ok {
+		// When error has ConditionReason set, apply appropriate Condition Reasons.
+		conds := []metav1.Condition{}
+
+		if !cosiErr.Retryable() {
+			// Apply Provisioned=False when a non-retryable error occurs to inform users that
+			// reconciliation cannot succeed with this COSI/driver version.
+			conds = append(conds, metav1.Condition{
+				Type:    cosiapi.ProvisionedConditionType,
+				Status:  metav1.ConditionFalse,
+				Reason:  reason,
+				Message: err.Error(),
+			})
+		} else {
+			// Apply Provisioned=Unknown when a retryable errors occurs to inform users why the
+			// latest reconcile failed. They can decide whether the failure requires action.
+			conds = append(conds, metav1.Condition{
+				Type:    cosiapi.ProvisionedConditionType,
+				Status:  metav1.ConditionUnknown,
+				Reason:  reason,
+				Message: err.Error(),
+			})
 		}
-		claim.Status.Error = nil
-		if err := r.Status().Update(ctx, claim); err != nil {
-			logger.Error(err, "failed to update BucketClaim status after reconcile success")
-			// Retry the reconcile so status can be updated eventually.
-			return reconcile.Result{}, err
+
+		// TODO: update ProvisionFailed condition here when reason is DriverError
+
+		if conditions.SetStatusConditions(&claim.Status.Conditions, conds...) {
+			if claim.Status.ReadyToUse == nil {
+				claim.Status.ReadyToUse = ptr.To(false)
+			}
+			if updErr := r.Status().Update(ctx, claim); updErr != nil {
+				logger.Error(err, "failed to update BucketClaim conditions after reconcile error", "updateError", updErr)
+				return reconcile.Result{}, err // reconcile needs to run again to ensure status is eventually updated
+			}
 		}
 	}
 
+	if !cosiErr.Retryable() {
+		return reconcile.Result{}, reconcile.TerminalError(err)
+	}
 	return reconcile.Result{}, err
 }
 
@@ -280,7 +291,7 @@ func (r *BucketClaimReconciler) reconcile(ctx context.Context, logger logr.Logge
 		// (err returned here). When degraded, the user needs to delete and re-create the
 		// BucketClaim to fix the degradation, which requires the finalizer be absent.
 		logger.Error(err, "failed to determine Bucket name for claim")
-		return cosierr.NonRetryableError(err)
+		return cosierr.NonRetryableResourcesInvalidError(err)
 	}
 
 	logger = logger.WithValues("bucketName", bucketName)
@@ -317,7 +328,7 @@ func (r *BucketClaimReconciler) reconcile(ctx context.Context, logger logr.Logge
 			// Recreating the intermediate bucket could lead to data loss
 			// because it may have different StorageClass configurations
 			logger.Error(nil, "BucketClaim is bound to a Bucket that no longer exists")
-			return cosierr.NonRetryableError(fmt.Errorf(
+			return cosierr.NonRetryableResourcesInvalidError(fmt.Errorf(
 				"unrecoverable degradation: BucketClaim is bound to Bucket %q that no longer exists",
 				claim.Status.BoundBucketName))
 		}
@@ -340,7 +351,7 @@ func (r *BucketClaimReconciler) reconcile(ctx context.Context, logger logr.Logge
 	isBound, err := bucketIsBoundToClaim(bucket, claim)
 	if err != nil {
 		logger.Error(err, "Bucket binding does not match BucketClaim")
-		return cosierr.NonRetryableError(err)
+		return cosierr.NonRetryableResourcesInvalidError(err)
 	}
 	if !isBound {
 		if isStaticProvisioning {
@@ -349,7 +360,8 @@ func (r *BucketClaimReconciler) reconcile(ctx context.Context, logger logr.Logge
 			}
 		} else {
 			logger.Error(nil, "dynamic Bucket is malformed")
-			return cosierr.NonRetryableError(fmt.Errorf("dynamic Bucket is malformed: %w", err))
+			return cosierr.NonRetryableResourcesInvalidError(
+				fmt.Errorf("dynamic Bucket is malformed: bucketClaimRef is not set"))
 		}
 	}
 
@@ -366,28 +378,41 @@ func (r *BucketClaimReconciler) reconcile(ctx context.Context, logger logr.Logge
 		}
 	}
 
-	if !ptr.Deref(bucket.Status.ReadyToUse, false) {
+	prov := meta.FindStatusCondition(bucket.Status.Conditions, cosiapi.ProvisionedConditionType)
+	if prov == nil || prov.Status != metav1.ConditionTrue {
 		// Bucket not yet provisioned by the driver. The Bucket watch (see SetupWithManager)
 		// re-enqueues this BucketClaim once the Bucket's status is updated.
 		logger.Info("waiting for Bucket to be provisioned")
-		return nil
+		return nil // TODO: return CosiError indicating Waiting in the future
 	}
 
-	// Can't provision Accesses if no bucket ID is recorded
+	// Can't provision Accesses if no bucket ID is recorded.
+	// The Sidecar refuses to mark a Bucket ready without an ID, so COSI cannot tell how this
+	// state came about. Call it an internal error, but the true cause is ambiguous.
 	if bucket.Status.BucketID == "" {
 		logger.Error(nil, "provisioned Bucket has no bucket ID")
-		return cosierr.NonRetryableError(fmt.Errorf("provisioned Bucket has no bucket ID"))
+		return cosierr.NonRetryableInternalError(fmt.Errorf("provisioned Bucket has no bucket ID"))
 	}
 
-	// Can't provision Accesses if no protocols are supported
+	// Can't provision Accesses if no protocols are supported. The driver reported the Bucket
+	// as provisioned despite supporting no protocols, which is a driver bug.
 	if len(bucket.Status.Protocols) == 0 {
 		logger.Error(nil, "provisioned Bucket supports no protocols")
-		return cosierr.NonRetryableError(fmt.Errorf("provisioned Bucket supports no protocols"))
+		return cosierr.NonRetryableDriverError(fmt.Errorf("provisioned Bucket supports no protocols"))
 	}
 
 	claim.Status.ReadyToUse = bucket.Status.ReadyToUse
 	claim.Status.Protocols = bucket.Status.Protocols
-	claim.Status.Error = nil
+	// The BucketClaim controller is the sole manager of BucketClaim status, so it is responsible
+	// for reporting when claim provisioning is finished. The claim is provisioned once its
+	// Bucket is provisioned by the Sidecar.
+	provisionedCond := metav1.Condition{
+		Type:    cosiapi.ProvisionedConditionType,
+		Status:  metav1.ConditionTrue,
+		Reason:  cosiapi.SucceededConditionReason,
+		Message: "BucketClaim provisioning succeeded",
+	}
+	conditions.SetStatusConditions(&claim.Status.Conditions, provisionedCond)
 	if err := r.Status().Update(ctx, claim); err != nil {
 		logger.Error(err, "failed to update BucketClaim status after successful provisioning")
 		return err
@@ -402,6 +427,13 @@ func (r *BucketClaimReconciler) reconcileDelete(
 	bucketName string,
 	isStaticProvisioning bool,
 ) error {
+	if conditions.SetProvisionedFalse(&claim.Status.Conditions, cosiapi.DeletingConditionReason, "BucketClaim is being deleted") {
+		if err := r.Status().Update(ctx, claim); err != nil {
+			logger.Error(err, "failed to update BucketClaim status before deletion")
+			return fmt.Errorf("failed to update BucketClaim status before deletion: %w", err)
+		}
+	}
+
 	// If BucketAccess reference annotation exists on the BucketClaim, exit without retry
 	if hasBucketAccessReferencesAnnotation(claim) {
 		logger.Info("waiting for BucketAccess cleanup before deleting BucketClaim")
@@ -423,7 +455,6 @@ func (r *BucketClaimReconciler) reconcileDelete(
 	}
 
 	claim.Status.ReadyToUse = ptr.To(false)
-	claim.Status.Error = nil // previous error is no longer relevant
 	if err := r.Status().Update(ctx, claim); err != nil {
 		logger.Error(err, "failed to update BucketClaim status before deletion")
 		return fmt.Errorf("failed to update BucketClaim status before deletion: %w", err)
@@ -458,7 +489,7 @@ func (r *BucketClaimReconciler) reconcileDelete(
 		// admin to decide what to do, to ensure no system info is lost in the worst case.
 		errMsg := "administrator must resolve unexpected error: dynamic Bucket does not reference this BucketClaim"
 		logger.Error(err, errMsg)
-		return cosierr.NonRetryableError(fmt.Errorf("%s: %w", errMsg, err))
+		return cosierr.NonRetryableResourcesInvalidError(fmt.Errorf("%s: %w", errMsg, err))
 	}
 
 	if !isBound { // implies static provisioning because dynamic buckets are bound at initial creation
@@ -498,7 +529,7 @@ func (r *BucketClaimReconciler) reconcileDelete(
 
 	default:
 		logger.Error(nil, "unknown Bucket deletion policy", "deletionPolicy", bucket.Spec.DeletionPolicy)
-		return cosierr.NonRetryableError(fmt.Errorf("unknown Bucket deletion policy %q", bucket.Spec.DeletionPolicy))
+		return cosierr.NonRetryableResourcesInvalidError(fmt.Errorf("unknown Bucket deletion policy %q", bucket.Spec.DeletionPolicy))
 	}
 }
 
@@ -601,7 +632,7 @@ func createIntermediateBucket(
 	className := claim.Spec.BucketClassName
 	if className == "" {
 		logger.Error(nil, "BucketClaim cannot have empty bucketClassName")
-		return nil, cosierr.NonRetryableError(fmt.Errorf("BucketClaim cannot have empty bucketClassName"))
+		return nil, cosierr.NonRetryableResourcesInvalidError(fmt.Errorf("BucketClaim cannot have empty bucketClassName"))
 	}
 
 	logger = logger.WithValues("bucketClassName", className)
@@ -616,7 +647,7 @@ func createIntermediateBucket(
 			// Stop reconciliation and wait for the BucketClass to be created.
 			// See SetupWithManager for how the watcher is set up.
 			logger.Error(err, "BucketClass not found")
-			return nil, cosierr.NonRetryableError(fmt.Errorf("BucketClass %q not found", className))
+			return nil, cosierr.NonRetryableResourcesInvalidError(fmt.Errorf("BucketClass %q not found", className))
 		}
 		logger.Error(err, "failed to get BucketClass")
 		return nil, err
@@ -643,7 +674,7 @@ func generateIntermediateBucket(
 	claim *cosiapi.BucketClaim, class *cosiapi.BucketClass, bucketName string,
 ) *cosiapi.Bucket {
 	return &cosiapi.Bucket{
-		ObjectMeta: meta.ObjectMeta{
+		ObjectMeta: metav1.ObjectMeta{
 			Name: bucketName,
 			// Do not pre-apply protection finalizer here. Sidecar is responsible for the finalizer.
 			// If Sidecar (driver) isn't running or driver name is incorrect, user needs to be able
