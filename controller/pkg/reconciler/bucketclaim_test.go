@@ -207,6 +207,44 @@ func Test_mapBucketToBucketClaim(t *testing.T) {
 	})
 }
 
+func Test_mapBucketAccessToBucketClaims(t *testing.T) {
+	t.Run("access references multiple claims", func(t *testing.T) {
+		access := &cosiapi.BucketAccess{
+			ObjectMeta: meta.ObjectMeta{Name: "my-access", Namespace: "user-ns"},
+			Spec: cosiapi.BucketAccessSpec{
+				BucketClaims: []cosiapi.BucketClaimAccess{
+					{BucketClaimName: "claim-1"},
+					{BucketClaimName: "claim-2"},
+				},
+			},
+		}
+
+		requests := mapBucketAccessToBucketClaims(context.Background(), access)
+
+		assert.Equal(t, []reconcile.Request{
+			{NamespacedName: types.NamespacedName{Name: "claim-1", Namespace: "user-ns"}},
+			{NamespacedName: types.NamespacedName{Name: "claim-2", Namespace: "user-ns"}},
+		}, requests)
+	})
+
+	t.Run("empty claim name is skipped", func(t *testing.T) {
+		access := &cosiapi.BucketAccess{
+			ObjectMeta: meta.ObjectMeta{Name: "my-access", Namespace: "user-ns"},
+			Spec: cosiapi.BucketAccessSpec{
+				BucketClaims: []cosiapi.BucketClaimAccess{{BucketClaimName: ""}},
+			},
+		}
+
+		assert.Empty(t, mapBucketAccessToBucketClaims(context.Background(), access))
+	})
+
+	t.Run("non-BucketAccess object is ignored", func(t *testing.T) {
+		claim := &cosiapi.BucketClaim{ObjectMeta: meta.ObjectMeta{Name: "claim-1", Namespace: "user-ns"}}
+
+		assert.Empty(t, mapBucketAccessToBucketClaims(context.Background(), claim))
+	})
+}
+
 func Test_mapBucketClassToWaitingBucketClaims(t *testing.T) {
 	newClass := &cosiapi.BucketClass{ObjectMeta: meta.ObjectMeta{Name: "s3-class"}}
 	newWaitingClaim := func(namespace, name, className string) *cosiapi.BucketClaim {

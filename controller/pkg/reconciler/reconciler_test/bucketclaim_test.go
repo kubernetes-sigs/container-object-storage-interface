@@ -1038,6 +1038,22 @@ func TestBucketClaimReconcile(t *testing.T) {
 			assert.NotContains(t, claim.GetAnnotations(), cosiapi.HasBucketAccessReferencesAnnotation)
 			assert.Zero(t, bucket.GetDeletionTimestamp())
 			assert.NotContains(t, bucket.GetAnnotations(), cosiapi.BucketClaimBeingDeletedAnnotation)
+
+			t.Run("deletion proceeds after BucketAccess is deleted", func(t *testing.T) {
+				require.NoError(t, r.Delete(ctx, access))
+
+				res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: cositest.NsName(&baseDynamicClaim)})
+				assert.NoError(t, err)
+				assert.Empty(t, res)
+
+				// deletion continues
+				claim, bucket := getClaimAndBucket(bootstrapped)
+				require.NotNil(t, claim)
+				assert.Contains(t, claim.GetFinalizers(), cosiapi.ProtectionFinalizer)
+				assert.False(t, *claim.Status.ReadyToUse)
+				assert.Nil(t, claim.Status.Error)
+				assert.Nil(t, bucket)
+			})
 		})
 	})
 }
