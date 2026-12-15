@@ -108,6 +108,8 @@ func (r *BucketAccessReconciler) Reconcile(ctx context.Context, req ctrl.Request
 // SetupWithManager sets up the controller with the Manager.
 func (r *BucketAccessReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
+		// Prefer WithPredicates() over WithEventFilter().
+		// Event filters gate all watched kinds whereas predicates are per-kind.
 		For(&cosiapi.BucketAccess{}, builder.WithPredicates(
 			ctrlpredicate.And(
 				cosipredicate.BucketAccessManagedByController(r.Scheme), // only opt in to reconciles managed by controller

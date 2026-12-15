@@ -144,6 +144,8 @@ func (r *BucketReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 // SetupWithManager sets up the controller with the Manager.
 func (r *BucketReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
+		// Prefer WithPredicates() over WithEventFilter().
+		// Event filters gate all watched kinds whereas predicates are per-kind.
 		For(&cosiapi.Bucket{}, builder.WithPredicates(
 			ctrlpredicate.And(
 				driverNameMatchesPredicate(r.DriverInfo.Name), // only opt in to reconciles with matching driver name

@@ -143,6 +143,8 @@ func (r *BucketAccessReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	// TODO: owns secrets, but don't reconcile secret changes made in this controller
 
 	return ctrl.NewControllerManagedBy(mgr).
+		// Prefer WithPredicates() over WithEventFilter().
+		// Event filters gate all watched kinds whereas predicates are per-kind.
 		For(&cosiapi.BucketAccess{}, builder.WithPredicates(
 			ctrlpredicate.And(
 				driverNameMatchesPredicate(r.DriverInfo.Name), // only opt in to reconciles with matching driver name
@@ -158,6 +160,7 @@ func (r *BucketAccessReconciler) SetupWithManager(mgr ctrl.Manager) error {
 				),
 			),
 		)).
+		Named("bucketaccess").
 		Complete(r)
 }
 
