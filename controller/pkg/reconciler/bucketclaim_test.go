@@ -55,15 +55,15 @@ func (c *indexRecorderCache) IndexField(
 	return nil
 }
 
-// fakeReconciler returns a BucketClaimReconciler backed by a fake client holding objs.
-func fakeReconciler(t *testing.T, objs ...client.Object) *BucketClaimReconciler {
+// newIndexRecordingManager returns a manager whose cache only records the field indexers registered
+// on it. A manager can't register indexers on the fake client, and a real cache needs an API server.
+// Callers run SetupWithManager on the manager, then add the recorded indexers to a fake client.
+func newIndexRecordingManager(t *testing.T) (ctrl.Manager, *indexRecorderCache, *runtime.Scheme) {
 	t.Helper()
 
 	scheme := runtime.NewScheme()
 	require.NoError(t, cosiapi.AddToScheme(scheme))
 
-	// A manager can't register indexers on the fake client, and a real cache needs an API server.
-	// Give the manager a cache that records the indexers instead, then add them to the fake client below.
 	recorder := &indexRecorderCache{indexers: map[string]client.IndexerFunc{}}
 	mgr, err := ctrl.NewManager(&rest.Config{}, ctrl.Options{
 		Scheme:     scheme,
@@ -74,7 +74,14 @@ func fakeReconciler(t *testing.T, objs ...client.Object) *BucketClaimReconciler 
 		},
 	})
 	require.NoError(t, err)
+	return mgr, recorder, scheme
+}
 
+// fakeReconciler returns a BucketClaimReconciler backed by a fake client holding objs.
+func fakeReconciler(t *testing.T, objs ...client.Object) *BucketClaimReconciler {
+	t.Helper()
+
+	mgr, recorder, scheme := newIndexRecordingManager(t)
 	r := &BucketClaimReconciler{Scheme: scheme}
 	require.NoError(t, r.SetupWithManager(mgr))
 

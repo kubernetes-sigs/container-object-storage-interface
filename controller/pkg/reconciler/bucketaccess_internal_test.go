@@ -17,10 +17,17 @@ limitations under the License.
 package reconciler
 
 import (
+	"context"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	cosiapi "sigs.k8s.io/container-object-storage-interface/client/apis/objectstorage/v1alpha2"
 )
@@ -230,4 +237,82 @@ func Test_validateClaimAccessModesAgainstClass(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, tt.run)
 	}
+}
+
+// fakeBucketAccessReconciler returns a BucketAccessReconciler backed by a fake client holding objs.
+func fakeBucketAccessReconciler(t *testing.T, objs ...client.Object) *BucketAccessReconciler {
+	t.Helper()
+
+	mgr, recorder, scheme := newIndexRecordingManager(t)
+	r := &BucketAccessReconciler{Scheme: scheme}
+	require.NoError(t, r.SetupWithManager(mgr))
+
+	builder := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...)
+	for field, fn := range recorder.indexers {
+		builder = builder.WithIndex(&cosiapi.BucketAccess{}, field, fn)
+	}
+	r.Client = builder.Build()
+	return r
+}
+
+func Test_mapBucketClaimToWaitingBucketAccesses(t *testing.T) {
+	newClaim := &cosiapi.BucketClaim{ObjectMeta: meta.ObjectMeta{Namespace: "ns-a", Name: "claim-1"}}
+	newWaitingAccess := func(namespace, name string, claimNames ...string) *cosiapi.BucketAccess {
+		access := &cosiapi.BucketAccess{
+			ObjectMeta: meta.ObjectMeta{Namespace: namespace, Name: name},
+			Spec:       cosiapi.BucketAccessSpec{BucketAccessClassName: "s3-class"},
+		}
+		for _, c := range claimNames {
+			access.Spec.BucketClaims = append(access.Spec.BucketClaims, cosiapi.BucketClaimAccess{BucketClaimName: c})
+		}
+		return access
+	}
+	newReq := func(namespace, name string) reconcile.Request {
+		return reconcile.Request{NamespacedName: types.NamespacedName{Namespace: namespace, Name: name}}
+	}
+
+	t.Run("non-BucketClaim object is ignored", func(t *testing.T) {
+		r := fakeBucketAccessReconciler(t, newWaitingAccess("ns-a", "access-1", "claim-1"))
+		bucket := &cosiapi.Bucket{ObjectMeta: meta.ObjectMeta{Name: "claim-1"}}
+
+		assert.Empty(t, r.mapBucketClaimToWaitingBucketAccesses(context.Background(), bucket))
+	})
+
+	t.Run("already-initialized and deleting accesses are ignored", func(t *testing.T) {
+		initialized := newWaitingAccess("ns-a", "access-1", "claim-1")
+		initialized.Status.AccessedBuckets = []cosiapi.AccessedBucket{{BucketID: "bucket-id"}}
+		now := meta.Now()
+		deleting := newWaitingAccess("ns-a", "access-2", "claim-1")
+		deleting.DeletionTimestamp = &now
+		deleting.Finalizers = []string{cosiapi.ProtectionFinalizer}
+		r := fakeBucketAccessReconciler(t, initialized, deleting)
+
+		assert.Empty(t, r.mapBucketClaimToWaitingBucketAccesses(context.Background(), newClaim))
+	})
+
+	t.Run("all accesses that reference the claim are enqueued", func(t *testing.T) {
+		r := fakeBucketAccessReconciler(t,
+			newWaitingAccess("ns-a", "access-1", "claim-1"),
+			newWaitingAccess("ns-a", "access-2", "claim-2", "claim-1", "claim-3"),
+			newWaitingAccess("ns-a", "access-3", "claim-2"),
+		)
+
+		requests := r.mapBucketClaimToWaitingBucketAccesses(context.Background(), newClaim)
+
+		assert.ElementsMatch(t, []reconcile.Request{
+			newReq("ns-a", "access-1"),
+			newReq("ns-a", "access-2"),
+		}, requests)
+	})
+
+	t.Run("accesses in other namespaces are ignored", func(t *testing.T) {
+		r := fakeBucketAccessReconciler(t,
+			newWaitingAccess("ns-a", "access-1", "claim-1"),
+			newWaitingAccess("ns-b", "access-2", "claim-1"),
+		)
+
+		requests := r.mapBucketClaimToWaitingBucketAccesses(context.Background(), newClaim)
+
+		assert.Equal(t, []reconcile.Request{newReq("ns-a", "access-1")}, requests)
+	})
 }

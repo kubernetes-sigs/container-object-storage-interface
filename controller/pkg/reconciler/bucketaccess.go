@@ -32,6 +32,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	ctrlutil "sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	ctrlpredicate "sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -105,8 +106,34 @@ func (r *BucketAccessReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	return reconcile.Result{}, err
 }
 
+// bucketClaimNameIndexerField names the cache index that maps a BucketClaim name to the BucketAccesses
+// in the same namespace that reference it. It is only a lookup key for client.MatchingFields.
+const bucketClaimNameIndexerField = "spec.bucketClaims.bucketClaimName"
+
 // SetupWithManager sets up the controller with the Manager.
 func (r *BucketAccessReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	// Index BucketAccesses by the name of each referenced BucketClaim so a BucketClaim event can find
+	// the BucketAccesses that reference it.
+	err := mgr.GetFieldIndexer().IndexField(
+		context.Background(), &cosiapi.BucketAccess{}, bucketClaimNameIndexerField,
+		func(o client.Object) []string {
+			access, ok := o.(*cosiapi.BucketAccess)
+			if !ok {
+				return nil
+			}
+			names := make([]string, 0, len(access.Spec.BucketClaims))
+			for _, ref := range access.Spec.BucketClaims {
+				if ref.BucketClaimName != "" {
+					names = append(names, ref.BucketClaimName)
+				}
+			}
+			return names
+		},
+	)
+	if err != nil {
+		return err
+	}
+
 	return ctrl.NewControllerManagedBy(mgr).
 		// Prefer WithPredicates() over WithEventFilter().
 		// Event filters gate all watched kinds whereas predicates are per-kind.
@@ -126,7 +153,55 @@ func (r *BucketAccessReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			),
 		)).
 		Named("bucketaccess").
+		// Enqueue BucketAccesses waiting on a BucketClaim when the claim's readiness changes.
+		// A BucketClaim is ready only when its Bucket is ready, so watching BucketClaims is enough.
+		Watches(
+			&cosiapi.BucketClaim{},
+			handler.EnqueueRequestsFromMapFunc(r.mapBucketClaimToWaitingBucketAccesses),
+			builder.WithPredicates(cosipredicate.BucketClaimReadinessStatusChanged(r.Scheme)),
+		).
 		Complete(r)
+}
+
+// mapBucketClaimToWaitingBucketAccesses is a handler.MapFunc that, given a BucketClaim event, returns a
+// reconcile.Request for each BucketAccess in the same namespace that references the BucketClaim and is
+// waiting on its prerequisites. Reconcile checks again that all referenced BucketClaims are ready.
+func (r *BucketAccessReconciler) mapBucketClaimToWaitingBucketAccesses(
+	ctx context.Context, obj client.Object,
+) []reconcile.Request {
+	logger := ctrl.LoggerFrom(ctx)
+
+	claim, ok := obj.(*cosiapi.BucketClaim)
+	if !ok {
+		logger.Error(nil, "received non-BucketClaim object", "obj", obj)
+		return nil
+	}
+
+	logger = logger.WithValues("bucketClaim", client.ObjectKeyFromObject(claim))
+
+	accesses := &cosiapi.BucketAccessList{}
+	if err := r.List(ctx, accesses,
+		client.InNamespace(claim.Namespace),
+		client.MatchingFields{bucketClaimNameIndexerField: claim.Name},
+	); err != nil {
+		logger.Error(err, "failed to list BucketAccesses for BucketClaim")
+		return nil
+	}
+
+	var requests []reconcile.Request
+	for i := range accesses.Items {
+		access := &accesses.Items[i]
+		waiting := len(access.Status.AccessedBuckets) == 0 && // initialized accesses are not reprocessed
+			access.DeletionTimestamp.IsZero() // deleting accesses won't use the claim
+		if !waiting {
+			logger.V(2).Info("BucketAccess is not waiting on BucketClaim", "access", client.ObjectKeyFromObject(access))
+			continue
+		}
+
+		logger.V(2).Info("BucketAccess is waiting on BucketClaim", "access", client.ObjectKeyFromObject(access))
+		requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(access)})
+	}
+	return requests
 }
 
 func (r *BucketAccessReconciler) reconcile(
@@ -241,10 +316,9 @@ func (r *BucketAccessReconciler) reconcile(
 	waitlist := waitingOnBucketClaims(claimsByName, bucketsByClaimName)
 	if len(waitlist) > 0 {
 		logger.Error(nil, "waiting for prerequisites before provisioning access", "waitlist", waitlist)
-		// TODO: for now, return an error and allow the controller to exponential backoff until we
-		// are done waiting on the resources. in the future, optimize this by adding a bucketclaim
-		// reconciler that enqueues requests for BucketClaims when they finish provisioning.
-		return fmt.Errorf("waiting for prerequisites before provisioning access: %v", waitlist)
+		// Stop reconciliation and wait for the BucketClaims to be ready.
+		return cosierr.NonRetryableError(
+			fmt.Errorf("waiting for prerequisites before provisioning access: %v", waitlist))
 	}
 
 	accessedBuckets, err := compileAccessedBuckets(access.Spec.BucketClaims, bucketsByClaimName)
