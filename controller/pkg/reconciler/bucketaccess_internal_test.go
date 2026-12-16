@@ -17,7 +17,6 @@ limitations under the License.
 package reconciler
 
 import (
-	"context"
 	"strings"
 	"testing"
 
@@ -25,11 +24,10 @@ import (
 	"github.com/stretchr/testify/require"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
-	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	cosiapi "sigs.k8s.io/container-object-storage-interface/client/apis/objectstorage/v1alpha2"
+	cositest "sigs.k8s.io/container-object-storage-interface/internal/test"
 )
 
 // ==========================================================================
@@ -239,24 +237,8 @@ func Test_validateClaimAccessModesAgainstClass(t *testing.T) {
 	}
 }
 
-// fakeBucketAccessReconciler returns a BucketAccessReconciler backed by a fake client holding objs.
-func fakeBucketAccessReconciler(t *testing.T, objs ...client.Object) *BucketAccessReconciler {
-	t.Helper()
-
-	mgr, recorder, scheme := newIndexRecordingManager(t)
-	r := &BucketAccessReconciler{Scheme: scheme}
-	require.NoError(t, r.SetupWithManager(mgr))
-
-	builder := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...)
-	for field, fn := range recorder.indexers {
-		builder = builder.WithIndex(&cosiapi.BucketAccess{}, field, fn)
-	}
-	r.Client = builder.Build()
-	return r
-}
-
 func Test_mapBucketClaimToWaitingBucketAccesses(t *testing.T) {
-	newClaim := &cosiapi.BucketClaim{ObjectMeta: meta.ObjectMeta{Namespace: "ns-a", Name: "claim-1"}}
+	baseClaim := cosiapi.BucketClaim{ObjectMeta: meta.ObjectMeta{Namespace: "ns-a", Name: "claim-1"}}
 	newWaitingAccess := func(namespace, name string, claimNames ...string) *cosiapi.BucketAccess {
 		access := &cosiapi.BucketAccess{
 			ObjectMeta: meta.ObjectMeta{Namespace: namespace, Name: name},
@@ -272,10 +254,13 @@ func Test_mapBucketClaimToWaitingBucketAccesses(t *testing.T) {
 	}
 
 	t.Run("non-BucketClaim object is ignored", func(t *testing.T) {
-		r := fakeBucketAccessReconciler(t, newWaitingAccess("ns-a", "access-1", "claim-1"))
+		bootstrapped := cositest.MustBootstrap(t, newWaitingAccess("ns-a", "access-1", "claim-1"))
+		r := &BucketAccessReconciler{Client: bootstrapped.Client, Scheme: bootstrapped.Client.Scheme()}
+		require.NoError(t, r.SetupWithManager(bootstrapped.Manager))
+		ctx := bootstrapped.ContextWithLogger
 		bucket := &cosiapi.Bucket{ObjectMeta: meta.ObjectMeta{Name: "claim-1"}}
 
-		assert.Empty(t, r.mapBucketClaimToWaitingBucketAccesses(context.Background(), bucket))
+		assert.Empty(t, r.mapBucketClaimToWaitingBucketAccesses(ctx, bucket))
 	})
 
 	t.Run("already-initialized and deleting accesses are ignored", func(t *testing.T) {
@@ -285,19 +270,25 @@ func Test_mapBucketClaimToWaitingBucketAccesses(t *testing.T) {
 		deleting := newWaitingAccess("ns-a", "access-2", "claim-1")
 		deleting.DeletionTimestamp = &now
 		deleting.Finalizers = []string{cosiapi.ProtectionFinalizer}
-		r := fakeBucketAccessReconciler(t, initialized, deleting)
+		bootstrapped := cositest.MustBootstrap(t, initialized, deleting)
+		r := &BucketAccessReconciler{Client: bootstrapped.Client, Scheme: bootstrapped.Client.Scheme()}
+		require.NoError(t, r.SetupWithManager(bootstrapped.Manager))
+		ctx := bootstrapped.ContextWithLogger
 
-		assert.Empty(t, r.mapBucketClaimToWaitingBucketAccesses(context.Background(), newClaim))
+		assert.Empty(t, r.mapBucketClaimToWaitingBucketAccesses(ctx, baseClaim.DeepCopy()))
 	})
 
 	t.Run("all accesses that reference the claim are enqueued", func(t *testing.T) {
-		r := fakeBucketAccessReconciler(t,
+		bootstrapped := cositest.MustBootstrap(t,
 			newWaitingAccess("ns-a", "access-1", "claim-1"),
 			newWaitingAccess("ns-a", "access-2", "claim-2", "claim-1", "claim-3"),
 			newWaitingAccess("ns-a", "access-3", "claim-2"),
 		)
+		r := &BucketAccessReconciler{Client: bootstrapped.Client, Scheme: bootstrapped.Client.Scheme()}
+		require.NoError(t, r.SetupWithManager(bootstrapped.Manager))
+		ctx := bootstrapped.ContextWithLogger
 
-		requests := r.mapBucketClaimToWaitingBucketAccesses(context.Background(), newClaim)
+		requests := r.mapBucketClaimToWaitingBucketAccesses(ctx, baseClaim.DeepCopy())
 
 		assert.ElementsMatch(t, []reconcile.Request{
 			newReq("ns-a", "access-1"),
@@ -306,12 +297,15 @@ func Test_mapBucketClaimToWaitingBucketAccesses(t *testing.T) {
 	})
 
 	t.Run("accesses in other namespaces are ignored", func(t *testing.T) {
-		r := fakeBucketAccessReconciler(t,
+		bootstrapped := cositest.MustBootstrap(t,
 			newWaitingAccess("ns-a", "access-1", "claim-1"),
 			newWaitingAccess("ns-b", "access-2", "claim-1"),
 		)
+		r := &BucketAccessReconciler{Client: bootstrapped.Client, Scheme: bootstrapped.Client.Scheme()}
+		require.NoError(t, r.SetupWithManager(bootstrapped.Manager))
+		ctx := bootstrapped.ContextWithLogger
 
-		requests := r.mapBucketClaimToWaitingBucketAccesses(context.Background(), newClaim)
+		requests := r.mapBucketClaimToWaitingBucketAccesses(ctx, baseClaim.DeepCopy())
 
 		assert.Equal(t, []reconcile.Request{newReq("ns-a", "access-1")}, requests)
 	})

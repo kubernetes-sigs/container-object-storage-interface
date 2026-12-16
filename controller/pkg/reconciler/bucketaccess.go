@@ -315,10 +315,10 @@ func (r *BucketAccessReconciler) reconcile(
 
 	waitlist := waitingOnBucketClaims(claimsByName, bucketsByClaimName)
 	if len(waitlist) > 0 {
-		logger.Error(nil, "waiting for prerequisites before provisioning access", "waitlist", waitlist)
-		// Stop reconciliation and wait for the BucketClaims to be ready.
-		return cosierr.NonRetryableError(
-			fmt.Errorf("waiting for prerequisites before provisioning access: %v", waitlist))
+		// The BucketClaim watch (see SetupWithManager) re-enqueues this BucketAccess when a
+		// referenced BucketClaim's readiness changes.
+		logger.Info("waiting for prerequisites before provisioning access", "waitlist", waitlist)
+		return nil
 	}
 
 	accessedBuckets, err := compileAccessedBuckets(access.Spec.BucketClaims, bucketsByClaimName)
@@ -337,7 +337,7 @@ func (r *BucketAccessReconciler) reconcile(
 	access.Status.Parameters = class.Spec.Parameters
 	access.Status.Error = nil
 	if err := r.Status().Update(ctx, access); err != nil {
-		logger.Error(err, "failed to update BucketClaim status after successful initialization")
+		logger.Error(err, "failed to update BucketAccess status after successful initialization")
 		return err
 	}
 

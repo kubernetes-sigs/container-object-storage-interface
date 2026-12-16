@@ -26,72 +26,15 @@ import (
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/rest"
-	"k8s.io/utils/ptr"
-	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
-	ctrlconfig "sigs.k8s.io/controller-runtime/pkg/config"
-	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	cosiapi "sigs.k8s.io/container-object-storage-interface/client/apis/objectstorage/v1alpha2"
 	cosierr "sigs.k8s.io/container-object-storage-interface/internal/errors"
 	cositest "sigs.k8s.io/container-object-storage-interface/internal/test"
 )
-
-// indexRecorderCache is a cache.Cache that only records the field indexers registered on it.
-type indexRecorderCache struct {
-	cache.Cache
-	indexers map[string]client.IndexerFunc
-}
-
-func (c *indexRecorderCache) IndexField(
-	_ context.Context, _ client.Object, field string, fn client.IndexerFunc,
-) error {
-	c.indexers[field] = fn
-	return nil
-}
-
-// newIndexRecordingManager returns a manager whose cache only records the field indexers registered
-// on it. A manager can't register indexers on the fake client, and a real cache needs an API server.
-// Callers run SetupWithManager on the manager, then add the recorded indexers to a fake client.
-func newIndexRecordingManager(t *testing.T) (ctrl.Manager, *indexRecorderCache, *runtime.Scheme) {
-	t.Helper()
-
-	scheme := runtime.NewScheme()
-	require.NoError(t, cosiapi.AddToScheme(scheme))
-
-	recorder := &indexRecorderCache{indexers: map[string]client.IndexerFunc{}}
-	mgr, err := ctrl.NewManager(&rest.Config{}, ctrl.Options{
-		Scheme:     scheme,
-		Metrics:    metricsserver.Options{BindAddress: "0"},
-		Controller: ctrlconfig.Controller{SkipNameValidation: ptr.To(true)},
-		NewCache: func(*rest.Config, cache.Options) (cache.Cache, error) {
-			return recorder, nil
-		},
-	})
-	require.NoError(t, err)
-	return mgr, recorder, scheme
-}
-
-// fakeReconciler returns a BucketClaimReconciler backed by a fake client holding objs.
-func fakeReconciler(t *testing.T, objs ...client.Object) *BucketClaimReconciler {
-	t.Helper()
-
-	mgr, recorder, scheme := newIndexRecordingManager(t)
-	r := &BucketClaimReconciler{Scheme: scheme}
-	require.NoError(t, r.SetupWithManager(mgr))
-
-	builder := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...)
-	for field, fn := range recorder.indexers {
-		builder = builder.WithIndex(&cosiapi.BucketClaim{}, field, fn)
-	}
-	r.Client = builder.Build()
-	return r
-}
 
 func Test_determineBucketName(t *testing.T) {
 	baseClaim := cosiapi.BucketClaim{
@@ -215,7 +158,7 @@ func Test_mapBucketToBucketClaim(t *testing.T) {
 }
 
 func Test_mapBucketClassToWaitingBucketClaims(t *testing.T) {
-	newClass := &cosiapi.BucketClass{ObjectMeta: meta.ObjectMeta{Name: "s3-class"}}
+	baseClass := cosiapi.BucketClass{ObjectMeta: meta.ObjectMeta{Name: "s3-class"}}
 	newWaitingClaim := func(namespace, name, className string) *cosiapi.BucketClaim {
 		return &cosiapi.BucketClaim{
 			ObjectMeta: meta.ObjectMeta{Namespace: namespace, Name: name},
@@ -227,10 +170,13 @@ func Test_mapBucketClassToWaitingBucketClaims(t *testing.T) {
 	}
 
 	t.Run("non-BucketClass object is ignored", func(t *testing.T) {
-		r := fakeReconciler(t, newWaitingClaim("ns-a", "claim-1", "s3-class"))
+		bootstrapped := cositest.MustBootstrap(t, newWaitingClaim("ns-a", "claim-1", "s3-class"))
+		r := &BucketClaimReconciler{Client: bootstrapped.Client, Scheme: bootstrapped.Client.Scheme()}
+		require.NoError(t, r.SetupWithManager(bootstrapped.Manager))
+		ctx := bootstrapped.ContextWithLogger
 		bucket := &cosiapi.Bucket{ObjectMeta: meta.ObjectMeta{Name: "s3-class"}}
 
-		assert.Empty(t, r.mapBucketClassToWaitingBucketClaims(context.Background(), bucket))
+		assert.Empty(t, r.mapBucketClassToWaitingBucketClaims(ctx, bucket))
 	})
 
 	t.Run("no requests when listing claims fails", func(t *testing.T) {
@@ -248,23 +194,29 @@ func Test_mapBucketClassToWaitingBucketClaims(t *testing.T) {
 			Build()
 		r := &BucketClaimReconciler{Client: c, Scheme: scheme}
 
-		assert.Empty(t, r.mapBucketClassToWaitingBucketClaims(context.Background(), newClass))
+		assert.Empty(t, r.mapBucketClassToWaitingBucketClaims(context.Background(), baseClass.DeepCopy()))
 	})
 
 	t.Run("statically-provisioned claims are ignored", func(t *testing.T) {
 		static := newWaitingClaim("ns-a", "claim-1", "s3-class")
 		static.Spec.ExistingBucketName = "admin-bucket"
-		r := fakeReconciler(t, static)
+		bootstrapped := cositest.MustBootstrap(t, static)
+		r := &BucketClaimReconciler{Client: bootstrapped.Client, Scheme: bootstrapped.Client.Scheme()}
+		require.NoError(t, r.SetupWithManager(bootstrapped.Manager))
+		ctx := bootstrapped.ContextWithLogger
 
-		assert.Empty(t, r.mapBucketClassToWaitingBucketClaims(context.Background(), newClass))
+		assert.Empty(t, r.mapBucketClassToWaitingBucketClaims(ctx, baseClass.DeepCopy()))
 	})
 
 	t.Run("already-bound claims are ignored", func(t *testing.T) {
 		bound := newWaitingClaim("ns-a", "claim-1", "s3-class")
 		bound.Status.BoundBucketName = "bc-qwerty"
-		r := fakeReconciler(t, bound)
+		bootstrapped := cositest.MustBootstrap(t, bound)
+		r := &BucketClaimReconciler{Client: bootstrapped.Client, Scheme: bootstrapped.Client.Scheme()}
+		require.NoError(t, r.SetupWithManager(bootstrapped.Manager))
+		ctx := bootstrapped.ContextWithLogger
 
-		assert.Empty(t, r.mapBucketClassToWaitingBucketClaims(context.Background(), newClass))
+		assert.Empty(t, r.mapBucketClassToWaitingBucketClaims(ctx, baseClass.DeepCopy()))
 	})
 
 	t.Run("deleting claims are ignored", func(t *testing.T) {
@@ -272,18 +224,24 @@ func Test_mapBucketClassToWaitingBucketClaims(t *testing.T) {
 		deleting := newWaitingClaim("ns-a", "claim-1", "s3-class")
 		deleting.DeletionTimestamp = &now
 		deleting.Finalizers = []string{cosiapi.ProtectionFinalizer}
-		r := fakeReconciler(t, deleting)
+		bootstrapped := cositest.MustBootstrap(t, deleting)
+		r := &BucketClaimReconciler{Client: bootstrapped.Client, Scheme: bootstrapped.Client.Scheme()}
+		require.NoError(t, r.SetupWithManager(bootstrapped.Manager))
+		ctx := bootstrapped.ContextWithLogger
 
-		assert.Empty(t, r.mapBucketClassToWaitingBucketClaims(context.Background(), newClass))
+		assert.Empty(t, r.mapBucketClassToWaitingBucketClaims(ctx, baseClass.DeepCopy()))
 	})
 
 	t.Run("claims waiting on class across namespaces", func(t *testing.T) {
-		r := fakeReconciler(t,
+		bootstrapped := cositest.MustBootstrap(t,
 			newWaitingClaim("ns-a", "claim-1", "s3-class"),
 			newWaitingClaim("ns-b", "claim-2", "s3-class"),
 		)
+		r := &BucketClaimReconciler{Client: bootstrapped.Client, Scheme: bootstrapped.Client.Scheme()}
+		require.NoError(t, r.SetupWithManager(bootstrapped.Manager))
+		ctx := bootstrapped.ContextWithLogger
 
-		requests := r.mapBucketClassToWaitingBucketClaims(context.Background(), newClass)
+		requests := r.mapBucketClassToWaitingBucketClaims(ctx, baseClass.DeepCopy())
 
 		assert.ElementsMatch(t, []reconcile.Request{
 			newReq("ns-a", "claim-1"),
@@ -292,13 +250,16 @@ func Test_mapBucketClassToWaitingBucketClaims(t *testing.T) {
 	})
 
 	t.Run("claims for other classes are ignored", func(t *testing.T) {
-		r := fakeReconciler(t,
+		bootstrapped := cositest.MustBootstrap(t,
 			newWaitingClaim("ns-a", "claim-1", "s3-class"),
 			newWaitingClaim("ns-a", "claim-2", "gcs-class"),
 			newWaitingClaim("ns-a", "claim-3", "s3-class"),
 		)
+		r := &BucketClaimReconciler{Client: bootstrapped.Client, Scheme: bootstrapped.Client.Scheme()}
+		require.NoError(t, r.SetupWithManager(bootstrapped.Manager))
+		ctx := bootstrapped.ContextWithLogger
 
-		requests := r.mapBucketClassToWaitingBucketClaims(context.Background(), newClass)
+		requests := r.mapBucketClassToWaitingBucketClaims(ctx, baseClass.DeepCopy())
 
 		assert.Equal(t, []reconcile.Request{newReq("ns-a", "claim-1"), newReq("ns-a", "claim-3")}, requests)
 	})
