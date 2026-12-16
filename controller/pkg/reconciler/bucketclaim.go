@@ -169,6 +169,13 @@ func (r *BucketClaimReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			handler.EnqueueRequestsFromMapFunc(r.mapBucketClassToWaitingBucketClaims),
 			builder.WithPredicates(cosipredicate.AnyCreate()),
 		).
+		// A deleting BucketClaim waits for its BucketAccesses to be deleted.
+		// Requeue the BucketClaims when a BucketAccess that references them is deleted.
+		Watches(
+			&cosiapi.BucketAccess{},
+			handler.EnqueueRequestsFromMapFunc(mapBucketAccessToBucketClaims),
+			builder.WithPredicates(cosipredicate.AnyDelete()),
+		).
 		Named("bucketclaim").
 		Complete(r)
 }
@@ -194,6 +201,28 @@ func mapBucketToBucketClaim(ctx context.Context, obj client.Object) []reconcile.
 	return []reconcile.Request{
 		{NamespacedName: types.NamespacedName{Name: claimRef.Name, Namespace: claimRef.Namespace}},
 	}
+}
+
+// mapBucketAccessToBucketClaims is a handler.MapFunc that, given a BucketAccess event, returns a
+// reconcile.Request for each BucketClaim it references. This lets a deleting BucketClaim that is
+// waiting for its BucketAccesses to be deleted resume deletion.
+func mapBucketAccessToBucketClaims(ctx context.Context, obj client.Object) []reconcile.Request {
+	access, ok := obj.(*cosiapi.BucketAccess)
+	if !ok {
+		ctrl.LoggerFrom(ctx).Error(nil, "mapBucketAccessToBucketClaims received non-BucketAccess object", "obj", obj)
+		return nil
+	}
+
+	var requests []reconcile.Request
+	for _, ref := range access.Spec.BucketClaims {
+		if ref.BucketClaimName == "" {
+			continue
+		}
+		requests = append(requests, reconcile.Request{
+			NamespacedName: types.NamespacedName{Name: ref.BucketClaimName, Namespace: access.Namespace},
+		})
+	}
+	return requests
 }
 
 // mapBucketClassToWaitingBucketClaims is a handler.MapFunc that, given a BucketClass event,
@@ -387,6 +416,7 @@ func (r *BucketClaimReconciler) reconcileDelete(
 		return err
 	}
 	if len(referencingAccessNames) > 0 {
+		// The BucketAccess watch requeues this BucketClaim when a referencing BucketAccess is deleted.
 		logger.Info("waiting for BucketAccess cleanup before deleting BucketClaim",
 			"referencingBucketAccesses", referencingAccessNames)
 		return nil
