@@ -1038,22 +1038,58 @@ func TestBucketClaimReconcile(t *testing.T) {
 			assert.NotContains(t, claim.GetAnnotations(), cosiapi.HasBucketAccessReferencesAnnotation)
 			assert.Zero(t, bucket.GetDeletionTimestamp())
 			assert.NotContains(t, bucket.GetAnnotations(), cosiapi.BucketClaimBeingDeletedAnnotation)
+		})
 
-			t.Run("deletion proceeds after BucketAccess is deleted", func(t *testing.T) {
-				require.NoError(t, r.Delete(ctx, access))
+		t.Run("race protection re-check, proceeds after BucketAccess is deleted", func(t *testing.T) {
+			bootstrapped := deps.MustCopy()
+			ctx := bootstrapped.ContextWithLogger
+			r := claimReconcilerForClient(bootstrapped.Client)
 
-				res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: cositest.NsName(&baseDynamicClaim)})
-				assert.NoError(t, err)
-				assert.Empty(t, res)
+			initClaim, initBucket := getClaimAndBucket(bootstrapped)
+			require.NotNil(t, initClaim)
+			require.NotNil(t, initBucket)
 
-				// deletion continues
-				claim, bucket := getClaimAndBucket(bootstrapped)
-				require.NotNil(t, claim)
-				assert.Contains(t, claim.GetFinalizers(), cosiapi.ProtectionFinalizer)
-				assert.False(t, *claim.Status.ReadyToUse)
-				assert.Nil(t, claim.Status.Error)
-				assert.Nil(t, bucket)
-			})
+			access := &cosiapi.BucketAccess{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "my-access",
+					Namespace: initClaim.Namespace,
+				},
+				Spec: cosiapi.BucketAccessSpec{
+					BucketAccessClassName: "ignored",
+					Protocol:              cosiapi.ObjectProtocolS3,
+					BucketClaims: []cosiapi.BucketClaimAccess{
+						{
+							BucketClaimName: initClaim.Name,
+						},
+					},
+				},
+			}
+			require.NoError(t, r.Create(ctx, access))
+
+			if initClaim.Annotations != nil {
+				delete(initClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
+			}
+			require.NoError(t, r.Update(ctx, initClaim))
+			require.NoError(t, r.Delete(ctx, initClaim))
+
+			// blocked while the BucketAccess exists
+			res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: cositest.NsName(&baseDynamicClaim)})
+			require.NoError(t, err)
+			require.Empty(t, res)
+
+			require.NoError(t, r.Delete(ctx, access))
+
+			res, err = r.Reconcile(ctx, ctrl.Request{NamespacedName: cositest.NsName(&baseDynamicClaim)})
+			assert.NoError(t, err)
+			assert.Empty(t, res)
+
+			// deletion continues
+			claim, bucket := getClaimAndBucket(bootstrapped)
+			require.NotNil(t, claim)
+			assert.Contains(t, claim.GetFinalizers(), cosiapi.ProtectionFinalizer)
+			assert.False(t, *claim.Status.ReadyToUse)
+			assert.Nil(t, claim.Status.Error)
+			assert.Nil(t, bucket)
 		})
 	})
 }
