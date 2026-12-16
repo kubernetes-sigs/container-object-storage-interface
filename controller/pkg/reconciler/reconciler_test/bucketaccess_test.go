@@ -329,8 +329,7 @@ func TestBucketAccessReconcile(t *testing.T) {
 		require.True(t, *rwClaim.Status.ReadyToUse)
 
 		res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: cositest.NsName(&baseAccess)})
-		assert.Error(t, err)
-		assert.NotErrorIs(t, err, reconcile.TerminalError(nil))
+		assert.NoError(t, err)
 		assert.Empty(t, res)
 
 		access, rwClaim, roClaim := getAccessResources(bootstrapped)
@@ -338,10 +337,7 @@ func TestBucketAccessReconcile(t *testing.T) {
 		assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
 		status := access.Status
 		assert.False(t, *status.ReadyToUse)
-		require.NotNil(t, status.Error)
-		assert.NotNil(t, status.Error.Time)
-		assert.NotContains(t, *status.Error.Message, "readwrite-bucket")
-		assert.Contains(t, *status.Error.Message, "readonly-bucket")
+		assert.Nil(t, status.Error)
 		assert.Equal(t, "", status.AccountID)
 		assert.Empty(t, status.AccessedBuckets)
 		assert.Empty(t, status.DriverName)
@@ -392,8 +388,7 @@ func TestBucketAccessReconcile(t *testing.T) {
 		require.True(t, *roClaim.Status.ReadyToUse)
 
 		res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: cositest.NsName(&baseAccess)})
-		assert.Error(t, err)
-		assert.NotErrorIs(t, err, reconcile.TerminalError(nil))
+		assert.NoError(t, err)
 		assert.Empty(t, res)
 
 		access, rwClaim, roClaim := getAccessResources(bootstrapped)
@@ -401,10 +396,7 @@ func TestBucketAccessReconcile(t *testing.T) {
 		assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
 		status := access.Status
 		assert.False(t, *status.ReadyToUse)
-		require.NotNil(t, status.Error)
-		assert.NotNil(t, status.Error.Time)
-		assert.Contains(t, *status.Error.Message, "readwrite-bucket")
-		assert.NotContains(t, *status.Error.Message, "readonly-bucket")
+		assert.Nil(t, status.Error)
 		assert.Equal(t, "", status.AccountID)
 		assert.Empty(t, status.AccessedBuckets)
 		assert.Empty(t, status.DriverName)

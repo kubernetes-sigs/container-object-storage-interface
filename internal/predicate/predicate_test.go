@@ -162,6 +162,46 @@ func TestBucketReadinessStatusChanged(t *testing.T) {
 	assert.False(t, predicate.Generic(event.GenericEvent{Object: readyBucket}))
 }
 
+func TestBucketClaimReadinessStatusChanged(t *testing.T) {
+	scheme := runtime.NewScheme()
+	err := cosiapi.AddToScheme(scheme)
+	require.NoError(t, err)
+
+	predicate := BucketClaimReadinessStatusChanged(scheme)
+
+	nilReadyClaim := &cosiapi.BucketClaim{}
+	notReadyClaim := nilReadyClaim.DeepCopy()
+	notReadyClaim.Status.ReadyToUse = ptr.To(false)
+	readyClaim := nilReadyClaim.DeepCopy()
+	readyClaim.Status.ReadyToUse = ptr.To(true)
+
+	// all permutations of readiness changes; nil is treated the same as false
+	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: nilReadyClaim, ObjectNew: nilReadyClaim.DeepCopy()}))
+	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: nilReadyClaim, ObjectNew: notReadyClaim}))
+	assert.True(t, predicate.Update(event.UpdateEvent{ObjectOld: nilReadyClaim, ObjectNew: readyClaim}))
+	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: notReadyClaim, ObjectNew: nilReadyClaim}))
+	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: notReadyClaim, ObjectNew: notReadyClaim.DeepCopy()}))
+	assert.True(t, predicate.Update(event.UpdateEvent{ObjectOld: notReadyClaim, ObjectNew: readyClaim}))
+	assert.True(t, predicate.Update(event.UpdateEvent{ObjectOld: readyClaim, ObjectNew: nilReadyClaim}))
+	assert.True(t, predicate.Update(event.UpdateEvent{ObjectOld: readyClaim, ObjectNew: notReadyClaim}))
+	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: readyClaim, ObjectNew: readyClaim.DeepCopy()}))
+
+	// other status fields changing alone is ignored
+	boundClaim := notReadyClaim.DeepCopy()
+	boundClaim.Status.BoundBucketName = "some-bucket"
+	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: notReadyClaim, ObjectNew: boundClaim}))
+
+	// non-BucketClaim objects are ignored
+	bucket := &cosiapi.Bucket{}
+	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: bucket, ObjectNew: readyClaim}))
+	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: readyClaim, ObjectNew: bucket}))
+
+	// non-Update events are ignored
+	assert.False(t, predicate.Create(event.CreateEvent{Object: readyClaim}))
+	assert.False(t, predicate.Delete(event.DeleteEvent{Object: readyClaim}))
+	assert.False(t, predicate.Generic(event.GenericEvent{Object: readyClaim}))
+}
+
 func TestHasBucketAccessRefsRemovedWhileDeleting(t *testing.T) {
 	scheme := runtime.NewScheme()
 	err := cosiapi.AddToScheme(scheme)

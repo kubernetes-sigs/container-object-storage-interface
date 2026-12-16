@@ -19,6 +19,7 @@ package test
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/go-logr/logr"
@@ -28,9 +29,14 @@ import (
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/rest"
+	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	ctrlconfig "sigs.k8s.io/controller-runtime/pkg/config"
+	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	cosiapi "sigs.k8s.io/container-object-storage-interface/client/apis/objectstorage/v1alpha2"
 )
@@ -40,13 +46,49 @@ type Dependencies struct {
 	ContextWithLogger context.Context // context containing the test logger
 	Client            client.Client   // test client containing bootstrapped objects
 	Logger            logr.Logger     // the test logger, for convenience
+	Manager           ctrl.Manager    // for SetupWithManager; field indexes it registers are added to Client
 }
 
-// Create a new fake client with given initial objects/lists, or panic if an error occurs.
-func mustNewClient(
-	initialClientObjects []client.Object,
-	initialClientObjectLists []client.ObjectList,
-) client.WithWatch {
+// indexedClient is a fake client that can gain field indexes after it is built. The fake client
+// only accepts indexes when it is built, so adding an index rebuilds it with the same objects.
+// Like MustCopy, the rebuild keeps only the object kinds listed in mustListObjects.
+type indexedClient struct {
+	client.WithWatch
+	scheme  *runtime.Scheme
+	indexes []fieldIndex
+}
+
+type fieldIndex struct {
+	obj   client.Object
+	field string
+	fn    client.IndexerFunc
+}
+
+// IndexField implements client.FieldIndexer.
+func (c *indexedClient) IndexField(
+	ctx context.Context, obj client.Object, field string, fn client.IndexerFunc,
+) error {
+	c.indexes = append(c.indexes, fieldIndex{obj: obj, field: field, fn: fn})
+	c.WithWatch = mustNewClient(c.scheme, nil, mustListObjects(ctx, c.WithWatch), c.indexes)
+	return nil
+}
+
+// indexerCache is the Manager's cache. A real cache needs an API server, so it only passes field
+// indexes on to the test client. Its other methods panic; tests never start the Manager.
+type indexerCache struct {
+	cache.Cache
+	indexer client.FieldIndexer
+}
+
+// IndexField implements client.FieldIndexer.
+func (c indexerCache) IndexField(
+	ctx context.Context, obj client.Object, field string, fn client.IndexerFunc,
+) error {
+	return c.indexer.IndexField(ctx, obj, field, fn)
+}
+
+// Create a new scheme with all types COSI unit tests use, or panic if an error occurs.
+func mustNewScheme() *runtime.Scheme {
 	scheme := runtime.NewScheme()
 	err := cosiapi.AddToScheme(scheme)
 	if err != nil {
@@ -56,8 +98,35 @@ func mustNewClient(
 	if err != nil {
 		panic(err)
 	}
+	return scheme
+}
 
-	client := fake.NewClientBuilder().
+// Create a new manager that registers field indexes on the given client, or panic if an error
+// occurs.
+func mustNewManager(scheme *runtime.Scheme, c *indexedClient) ctrl.Manager {
+	mgr, err := ctrl.NewManager(&rest.Config{}, ctrl.Options{
+		Scheme:     scheme,
+		Metrics:    metricsserver.Options{BindAddress: "0"},
+		Controller: ctrlconfig.Controller{SkipNameValidation: ptr.To(true)},
+		NewCache: func(*rest.Config, cache.Options) (cache.Cache, error) {
+			return indexerCache{indexer: c}, nil
+		},
+	})
+	if err != nil {
+		panic(err)
+	}
+	return mgr
+}
+
+// Create a new fake client with given initial objects/lists and field indexes, or panic if an
+// error occurs.
+func mustNewClient(
+	scheme *runtime.Scheme,
+	initialClientObjects []client.Object,
+	initialClientObjectLists []client.ObjectList,
+	indexes []fieldIndex,
+) client.WithWatch {
+	builder := fake.NewClientBuilder().
 		WithScheme(scheme).
 		WithObjects(initialClientObjects...).
 		WithLists(initialClientObjectLists...).
@@ -65,10 +134,30 @@ func mustNewClient(
 			&cosiapi.Bucket{},
 			&cosiapi.BucketClaim{},
 			&cosiapi.BucketAccess{},
-		).
-		Build()
+		)
+	for _, idx := range indexes {
+		builder = builder.WithIndex(idx.obj, idx.field, idx.fn)
+	}
 
-	return client
+	return builder.Build()
+}
+
+// List all objects in the client that COSI manages, or panic if an error occurs.
+func mustListObjects(ctx context.Context, c client.Client) []client.ObjectList {
+	lists := []client.ObjectList{
+		&cosiapi.BucketList{},
+		&cosiapi.BucketClaimList{},
+		&cosiapi.BucketClassList{},
+		&cosiapi.BucketAccessList{},
+		&cosiapi.BucketAccessClassList{},
+		&corev1.SecretList{},
+	}
+	for _, list := range lists {
+		if err := c.List(ctx, list); err != nil {
+			panic(err)
+		}
+	}
+	return lists
 }
 
 // MustBootstrap bootstraps new COSI unit test dependencies, or panics if an error occurs.
@@ -78,75 +167,43 @@ func MustBootstrap(t *testing.T, initialClientObjects ...client.Object) *Depende
 	})
 	contextWithLogger := logr.NewContext(context.Background(), logger)
 
-	client := mustNewClient(initialClientObjects, []client.ObjectList{})
+	scheme := mustNewScheme()
+	c := &indexedClient{
+		WithWatch: mustNewClient(scheme, initialClientObjects, nil, nil),
+		scheme:    scheme,
+	}
 
 	return &Dependencies{
 		ContextWithLogger: contextWithLogger,
-		Client:            client,
+		Client:            c,
 		Logger:            logger,
+		Manager:           mustNewManager(scheme, c),
 	}
 }
 
-// MustCopy returns a copy of the Dependencies with the same client objects, or panics if an error
-// occurs. Only copies client objects kinds that COSI is expected to manage.
+// MustCopy returns a copy of the Dependencies with the same client objects and field indexes, or
+// panics if an error occurs. Only copies client objects kinds that COSI is expected to manage.
 func (d *Dependencies) MustCopy() *Dependencies {
-	new := &Dependencies{
+	var indexes []fieldIndex
+	if src, ok := d.Client.(*indexedClient); ok {
+		indexes = slices.Clone(src.indexes)
+	}
+
+	scheme := mustNewScheme()
+	lists := mustListObjects(d.ContextWithLogger, d.Client)
+	c := &indexedClient{
+		WithWatch: mustNewClient(scheme, nil, lists, indexes),
+		scheme:    scheme,
+		indexes:   indexes,
+	}
+
+	return &Dependencies{
 		ContextWithLogger: d.ContextWithLogger, // safe to copy
 		Logger:            d.Logger,            // safe to copy
-		// Client is not safe to copy
+		// Client and Manager are not safe to copy: they are rebuilt from d's objects and indexes
+		Client:  c,
+		Manager: mustNewManager(scheme, c),
 	}
-
-	// List all objects in the client that COSI manages, and populate a new client with the lists
-
-	buckets := &cosiapi.BucketList{}
-	err := d.Client.List(d.ContextWithLogger, buckets)
-	if err != nil {
-		panic(err)
-	}
-
-	bClaims := &cosiapi.BucketClaimList{}
-	err = d.Client.List(d.ContextWithLogger, bClaims)
-	if err != nil {
-		panic(err)
-	}
-
-	bClasses := &cosiapi.BucketClassList{}
-	err = d.Client.List(d.ContextWithLogger, bClasses)
-	if err != nil {
-		panic(err)
-	}
-
-	bAccesses := &cosiapi.BucketAccessList{}
-	err = d.Client.List(d.ContextWithLogger, bAccesses)
-	if err != nil {
-		panic(err)
-	}
-
-	bAccessesClasses := &cosiapi.BucketAccessClassList{}
-	err = d.Client.List(d.ContextWithLogger, bAccessesClasses)
-	if err != nil {
-		panic(err)
-	}
-
-	secrets := &corev1.SecretList{}
-	err = d.Client.List(d.ContextWithLogger, secrets)
-	if err != nil {
-		panic(err)
-	}
-
-	new.Client = mustNewClient(
-		[]client.Object{},
-		[]client.ObjectList{
-			buckets,
-			bClaims,
-			bClasses,
-			bAccesses,
-			bAccessesClasses,
-			secrets,
-		},
-	)
-
-	return new
 }
 
 // AssertResourceDoesNotExist asserts that the given resource does not exist in the Dependencies's client.

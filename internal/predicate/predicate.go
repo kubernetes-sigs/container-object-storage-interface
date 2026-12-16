@@ -212,6 +212,31 @@ func BucketReadinessStatusChanged(s *runtime.Scheme) predicate.Funcs {
 	return funcs
 }
 
+// BucketClaimReadinessStatusChanged returns a predicate that enqueues a reconcile for BucketClaim
+// Update events if the readiness status of a BucketClaim changes. A nil readiness is treated the
+// same as false.
+//
+// The predicate does not enqueue requests for any Create/Delete/Generic events.
+// This ensures that other predicates can effectively filter out undesired non-Update events.
+func BucketClaimReadinessStatusChanged(s *runtime.Scheme) predicate.Funcs {
+	funcs := allFalseFuncs()
+	funcs.UpdateFunc = func(e event.UpdateEvent) bool {
+		logger := ctrl.Log.WithName("predicate")
+
+		oldClaim, ok := toTypedOrLogError[*cosiapi.BucketClaim](logger.WithValues("oldOrNew", "old"), s, e.ObjectOld)
+		if !ok {
+			return false // not a BucketClaim, so don't manage it
+		}
+		newClaim, ok := toTypedOrLogError[*cosiapi.BucketClaim](logger.WithValues("oldOrNew", "new"), s, e.ObjectNew)
+		if !ok {
+			return false // not a BucketClaim, so don't manage it
+		}
+
+		return ptr.Deref(oldClaim.Status.ReadyToUse, false) != ptr.Deref(newClaim.Status.ReadyToUse, false)
+	}
+	return funcs
+}
+
 // BucketAccessManagedBySidecar implements a predicate that enqueues a BucketAccess reconcile for
 // any event if (and only if) the BucketAccess should be managed by the COSI Sidecar.
 func BucketAccessManagedBySidecar(s *runtime.Scheme) predicate.Funcs {
