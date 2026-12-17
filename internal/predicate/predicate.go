@@ -24,8 +24,9 @@ import (
 	"fmt"
 
 	"github.com/go-logr/logr"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	ctrlutil "sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -189,7 +190,8 @@ func handoffOccurred(logger logr.Logger, old, new *cosiapi.BucketAccess) bool {
 }
 
 // BucketReadinessStatusChanged returns a predicate that enqueues a reconcile for Bucket Update events
-// if the readiness status of a Bucket changes. A nil readiness is treated the same as false.
+// if the provisioning status of a Bucket changes. A nil Provisioned condition is treated the same
+// as not True.
 //
 // The predicate does not enqueue requests for any Create/Delete/Generic events.
 // This ensures that other predicates can effectively filter out undesired non-Update events.
@@ -207,14 +209,14 @@ func BucketReadinessStatusChanged(s *runtime.Scheme) predicate.Funcs {
 			return false // not a Bucket, so don't manage it
 		}
 
-		return ptr.Deref(oldBucket.Status.ReadyToUse, false) != ptr.Deref(newBucket.Status.ReadyToUse, false)
+		return provisionedStatusChanged(oldBucket.Status.Conditions, newBucket.Status.Conditions)
 	}
 	return funcs
 }
 
 // BucketClaimReadinessStatusChanged returns a predicate that enqueues a reconcile for BucketClaim
-// Update events if the readiness status of a BucketClaim changes. A nil readiness is treated the
-// same as false.
+// Update events if the provisioning status of a BucketClaim changes. A nil Provisioned condition is
+// treated the same as not True.
 //
 // The predicate does not enqueue requests for any Create/Delete/Generic events.
 // This ensures that other predicates can effectively filter out undesired non-Update events.
@@ -232,9 +234,23 @@ func BucketClaimReadinessStatusChanged(s *runtime.Scheme) predicate.Funcs {
 			return false // not a BucketClaim, so don't manage it
 		}
 
-		return ptr.Deref(oldClaim.Status.ReadyToUse, false) != ptr.Deref(newClaim.Status.ReadyToUse, false)
+		return provisionedStatusChanged(oldClaim.Status.Conditions, newClaim.Status.Conditions)
 	}
 	return funcs
+}
+
+// provisionedStatusChanged returns true if the Provisioned condition's status differs between the
+// old and new condition lists. A missing condition is treated as Unknown.
+func provisionedStatusChanged(oldConds, newConds []metav1.Condition) bool {
+	oldStatus := metav1.ConditionUnknown
+	if oldProv := meta.FindStatusCondition(oldConds, cosiapi.ProvisionedConditionType); oldProv != nil {
+		oldStatus = oldProv.Status
+	}
+	newStatus := metav1.ConditionUnknown
+	if newProv := meta.FindStatusCondition(newConds, cosiapi.ProvisionedConditionType); newProv != nil {
+		newStatus = newProv.Status
+	}
+	return oldStatus != newStatus
 }
 
 // BucketAccessManagedBySidecar implements a predicate that enqueues a BucketAccess reconcile for

@@ -31,7 +31,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -143,9 +142,6 @@ func (r *BucketReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		// TODO: update ProvisionFailed condition here when reason is DriverError
 
 		if conditions.SetStatusConditions(&bucket.Status.Conditions, conds...) {
-			if bucket.Status.ReadyToUse == nil {
-				bucket.Status.ReadyToUse = ptr.To(false)
-			}
 			if updErr := r.Status().Update(ctx, bucket); updErr != nil {
 				logger.Error(err, "failed to update Bucket conditions after non-retryable driver error", "updateError", updErr)
 				return reconcile.Result{}, err // reconcile needs to run again to ensure status is eventually updated
@@ -192,9 +188,6 @@ func (r *BucketReconciler) reconcile(ctx context.Context, logger logr.Logger, bu
 	}
 
 	if updated := conditions.SetReconciling(&bucket.Status.Conditions); updated {
-		if bucket.Status.ReadyToUse == nil {
-			bucket.Status.ReadyToUse = ptr.To(false)
-		}
 		if err := r.Status().Update(ctx, bucket); err != nil {
 			logger.Error(err, "failed to update reconciling status conditions")
 			return err
@@ -321,7 +314,6 @@ func (r *BucketReconciler) reconcile(ctx context.Context, logger logr.Logger, bu
 		Reason:  cosiapi.SucceededConditionReason,
 		Message: "Bucket provisioning succeeded",
 	}
-	bucket.Status.ReadyToUse = ptr.To(true) // TODO: remove when the BucketClaim controller no longer relies on this
 	conditions.SetStatusConditions(&bucket.Status.Conditions, provisionedCond)
 	if err := r.Status().Update(ctx, bucket); err != nil {
 		logger.Error(err, "failed to update Bucket status after successful bucket provisioning")
@@ -417,12 +409,11 @@ func getBucketIdIfSet(bucket *cosiapi.Bucket) (string, error) {
 }
 
 // recordBucketId persists the bucket ID to status.bucketID. This runs before any backend bucket
-// exists, so readyToUse is hard coded to false.
+// exists.
 func (r *BucketReconciler) recordBucketId(
 	ctx context.Context, logger logr.Logger, bucket *cosiapi.Bucket, bucketID string,
 ) error {
 	bucket.Status.BucketID = bucketID
-	bucket.Status.ReadyToUse = ptr.To(false)
 
 	if err := r.Status().Update(ctx, bucket); err != nil {
 		logger.Error(err, "failed to update Bucket status with the bucket ID")

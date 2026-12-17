@@ -24,6 +24,7 @@ rules:
   resources:
   - bucketaccesses
   - bucketclaims
+  - buckets
   verbs:
   - get
   - list
@@ -34,7 +35,6 @@ rules:
   resources:
   - bucketaccesses/finalizers
   - bucketclaims/finalizers
-  - buckets/finalizers
   verbs:
   - update
 - apiGroups:
@@ -42,18 +42,6 @@ rules:
   resources:
   - bucketaccesses/status
   - bucketclaims/status
-  - buckets/status
   verbs:
   - get
   - update
-- apiGroups:
-  - objectstorage.k8s.io
-  resources:
-  - buckets
-  verbs:
-  - create
-  - delete
-  - get
-  - list
-  - update
-  - watch

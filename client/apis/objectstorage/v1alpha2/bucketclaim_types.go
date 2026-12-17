@@ -70,6 +70,7 @@ type BucketClaimSpec struct {
 // BucketClaimStatus defines the observed state of BucketClaim.
 // +kubebuilder:validation:XValidation:message="boundBucketName cannot be removed once set",rule="!has(oldSelf.boundBucketName) || has(self.boundBucketName)"
 // +kubebuilder:validation:XValidation:message="protocols cannot be removed once set",rule="!has(oldSelf.protocols) || has(self.protocols)"
+// +kubebuilder:validation:MinProperties=1
 type BucketClaimStatus struct {
 	// conditions represent the current state of the BucketClaim resource.
 	// The status of each condition is one of `True`, `False`, or `Unknown`.
@@ -104,10 +105,6 @@ type BucketClaimStatus struct {
 	// +kubebuilder:validation:XValidation:message="boundBucketName is immutable once set",rule="self == oldSelf"
 	BoundBucketName string `json:"boundBucketName,omitempty"`
 
-	// readyToUse indicates that the bucket is ready for consumption by workloads.
-	// +required
-	ReadyToUse *bool `json:"readyToUse,omitempty"`
-
 	// protocols is the set of protocols the bound Bucket reports to support. BucketAccesses can
 	// request access to this BucketClaim using any of the protocols reported here.
 	// Possible values: 'S3', 'Azure', 'GCS'.
@@ -116,11 +113,6 @@ type BucketClaimStatus struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=3
 	Protocols []ObjectProtocol `json:"protocols,omitempty"`
-
-	// error holds the most recent error message, with a timestamp.
-	// This is cleared when provisioning is successful.
-	// +optional
-	Error *TimestampedError `json:"error,omitempty"`
 }
 
 // +kubebuilder:object:root=true

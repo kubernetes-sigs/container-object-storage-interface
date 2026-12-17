@@ -186,6 +186,7 @@ spec:
               rule: has(oldSelf.serviceAccountName) == has(self.serviceAccountName)
           status:
             description: status defines the observed state of BucketAccess
+            minProperties: 1
             properties:
               accessedBuckets:
                 description: |-
@@ -362,25 +363,6 @@ spec:
                 x-kubernetes-validations:
                 - message: driverName is immutable once set
                   rule: self == oldSelf
-              error:
-                description: |-
-                  error holds the most recent error message, with a timestamp.
-                  This is cleared when provisioning is successful.
-                minProperties: 0
-                properties:
-                  message:
-                    description: |-
-                      message is a string detailing the encountered error.
-                      NOTE: message will be logged, and it should not contain sensitive information.
-                      Must not exceed 1.5MB.
-                    maxLength: 1572864
-                    minLength: 0
-                    type: string
-                  time:
-                    description: time is the timestamp when the error was encountered.
-                    format: date-time
-                    type: string
-                type: object
               parameters:
                 additionalProperties:
                   type: string
@@ -393,12 +375,6 @@ spec:
                 x-kubernetes-validations:
                 - message: accessedBuckets is immutable once set
                   rule: self == oldSelf
-              readyToUse:
-                description: readyToUse indicates that the BucketAccess is ready for
-                  consumption by workloads.
-                type: boolean
-            required:
-            - readyToUse
             type: object
             x-kubernetes-validations:
             - message: accountID cannot be removed once set

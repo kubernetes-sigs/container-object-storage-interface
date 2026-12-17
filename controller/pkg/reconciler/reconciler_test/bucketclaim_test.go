@@ -27,7 +27,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -190,7 +189,6 @@ func dynamicInitializationTest(t *testing.T) (
 	assert.Contains(t, claim.GetFinalizers(), cosiapi.ProtectionFinalizer)
 	status := claim.Status
 	assert.Equal(t, "bc-dynamicuid", status.BoundBucketName)
-	assert.Equal(t, false, *status.ReadyToUse)
 	assert.Empty(t, status.Protocols)
 	cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 		Type:    cosiapi.ProvisionedConditionType,
@@ -249,7 +247,6 @@ func staticInitializationTest(
 
 	assert.Contains(t, claim.GetFinalizers(), cosiapi.ProtectionFinalizer)
 	assert.Equal(t, "static-bucket", claim.Status.BoundBucketName)
-	assert.Equal(t, false, *claim.Status.ReadyToUse)
 	assert.Empty(t, claim.Status.Protocols)
 	cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 		Type:    cosiapi.ProvisionedConditionType,
@@ -342,7 +339,6 @@ func deletionTestSuite(t *testing.T,
 		// claim waiting for Bucket deletion
 		assert.Contains(t, claim.GetFinalizers(), cosiapi.ProtectionFinalizer)
 		assert.Equal(t, initClaim.Spec, claim.Spec)
-		assert.Equal(t, false, *claim.Status.ReadyToUse)
 		assert.Equal(t, initClaim.Status.BoundBucketName, claim.Status.BoundBucketName)
 		assert.Equal(t, initClaim.Status.Protocols, claim.Status.Protocols)
 		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
@@ -485,7 +481,6 @@ func TestBucketClaimReconcile(t *testing.T) {
 					assert.Equal(t, initClaim.Finalizers, claim.Finalizers)
 					assert.Equal(t, initClaim.Spec, claim.Spec)
 					assert.Equal(t, initClaim.Status.BoundBucketName, claim.Status.BoundBucketName) // still bound to same bucket
-					assert.True(t, *claim.Status.ReadyToUse)
 					assert.Equal(t, []cosiapi.ObjectProtocol{cosiapi.ObjectProtocolS3}, claim.Status.Protocols)
 					// The BucketClaim controller is the sole manager of claim status, so it
 					// marks the claim provisioned once its Bucket is provisioned.
@@ -521,9 +516,9 @@ func TestBucketClaimReconcile(t *testing.T) {
 				})
 
 				t.Run("not ready after Bucket ID generated but not provisioned", func(t *testing.T) {
-					// The sidecar's DriverGenerateBucketId call persists status.bucketID before
-					// any backend bucket exists. A set bucketID alone must not mark the claim
-					// ready, since readyToUse is mirrored from the Bucket and is still false.
+					// The sidecar's DriverGenerateBucketId call persists status.bucketID before any
+					// backend bucket exists. A set bucketID alone must not mark the claim ready,
+					// since the claim is formally provisioned when the Bucket's Provisioned==True.
 
 					// Set up: run the real sidecar Bucket reconciler against a driver that
 					// implements DriverGenerateBucketId but fails DriverCreateBucket, so the
@@ -547,13 +542,20 @@ func TestBucketClaimReconcile(t *testing.T) {
 
 					initClaim, initBucket := getClaimAndBucket(bootstrapped)
 					require.NotEmpty(t, initBucket.Status.BucketID) // DriverGenerateBucketId's ID was persisted
-					require.False(t, ptr.Deref(initBucket.Status.ReadyToUse, false))
+					// the retryable driver error left the Bucket's conditions in Reconciling
+					cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+						Type:    cosiapi.ProvisionedConditionType,
+						Status:  metav1.ConditionUnknown,
+						Reason:  "Reconciling",
+						Message: "Reconciling",
+					}, initBucket.Status.Conditions)
 
 					// Act: reconcile the BucketClaim against that unprovisioned Bucket.
 					res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: cositest.NsName(&baseDynamicClaim)})
 
 					// Expect: success with no requeue. The claim mirrors the Bucket's (not ready)
-					// status, and the Bucket watch re-enqueues the claim when readyToUse changes.
+					// status, and the Bucket watch re-enqueues the claim when the Bucket's
+					// Provisioned condition becomes True.
 					assert.NoError(t, err)
 					assert.Empty(t, res)
 
@@ -563,7 +565,6 @@ func TestBucketClaimReconcile(t *testing.T) {
 
 					assert.Equal(t, initClaim.Spec, claim.Spec)
 					assert.Equal(t, initClaim.Status.BoundBucketName, claim.Status.BoundBucketName)
-					assert.False(t, ptr.Deref(claim.Status.ReadyToUse, false))
 					assert.Empty(t, claim.Status.Protocols)
 					// claim provisioning does not advance while the Bucket is not provisioned
 					cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
@@ -590,7 +591,7 @@ func TestBucketClaimReconcile(t *testing.T) {
 				})
 
 				t.Run("terminal error when ready Bucket has no ID", func(t *testing.T) {
-					// readyToUse is set but bucketID is absent. The Sidecar never writes this
+					// Provisioned is True but bucketID is absent. The Sidecar never writes this
 					// combination, so COSI cannot tell how this state came about. Treat it as an
 					// ambiguous internal error that retrying won't fix.
 
@@ -604,7 +605,7 @@ func TestBucketClaimReconcile(t *testing.T) {
 					noIdBucket, err := sidecartest.ReconcileOpinionatedS3Bucket(
 						t, bootstrapped, cositest.NsName(bucketToProvision))
 					require.NoError(t, err)
-					require.True(t, ptr.Deref(noIdBucket.Status.ReadyToUse, false))
+					cositest.AssertProvisioned(t, noIdBucket.Status.Conditions)
 
 					// clear the BucketID
 					noIdBucket.Status.BucketID = ""
@@ -612,7 +613,7 @@ func TestBucketClaimReconcile(t *testing.T) {
 
 					initClaim, initBucket := getClaimAndBucket(bootstrapped)
 					require.Empty(t, initBucket.Status.BucketID)
-					require.True(t, ptr.Deref(initBucket.Status.ReadyToUse, false))
+					cositest.AssertProvisioned(t, initBucket.Status.Conditions)
 
 					// Act: reconcile the BucketClaim against that Bucket.
 					res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: cositest.NsName(&baseDynamicClaim)})
@@ -628,7 +629,6 @@ func TestBucketClaimReconcile(t *testing.T) {
 
 					assert.Equal(t, initClaim.Spec, claim.Spec)
 					assert.Equal(t, initClaim.Status.BoundBucketName, claim.Status.BoundBucketName)
-					assert.False(t, ptr.Deref(claim.Status.ReadyToUse, false))
 					assert.Empty(t, claim.Status.Protocols)
 					cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 						Type:    cosiapi.ProvisionedConditionType,
@@ -668,7 +668,7 @@ func TestBucketClaimReconcile(t *testing.T) {
 					noProtoBucket, err := sidecartest.ReconcileOpinionatedS3Bucket(
 						t, bootstrapped, cositest.NsName(bucketToProvision))
 					require.NoError(t, err)
-					require.True(t, ptr.Deref(noProtoBucket.Status.ReadyToUse, false))
+					cositest.AssertProvisioned(t, noProtoBucket.Status.Conditions)
 					require.NotEmpty(t, noProtoBucket.Status.Protocols)
 
 					// clear the protocols
@@ -677,7 +677,7 @@ func TestBucketClaimReconcile(t *testing.T) {
 
 					initClaim, initBucket := getClaimAndBucket(bootstrapped)
 					require.Empty(t, initBucket.Status.Protocols)
-					require.True(t, ptr.Deref(initBucket.Status.ReadyToUse, false))
+					cositest.AssertProvisioned(t, initBucket.Status.Conditions)
 
 					// Act: reconcile the BucketClaim against that Bucket.
 					res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: cositest.NsName(&baseDynamicClaim)})
@@ -693,7 +693,6 @@ func TestBucketClaimReconcile(t *testing.T) {
 
 					assert.Equal(t, initClaim.Spec, claim.Spec)
 					assert.Equal(t, initClaim.Status.BoundBucketName, claim.Status.BoundBucketName)
-					assert.False(t, ptr.Deref(claim.Status.ReadyToUse, false))
 					assert.Empty(t, claim.Status.Protocols)
 					cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 						Type:    cosiapi.ProvisionedConditionType,
@@ -703,7 +702,7 @@ func TestBucketClaimReconcile(t *testing.T) {
 					}, claim.Status.Conditions)
 					cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 						Type:    cosiapi.ProvisionFailedConditionType,
-						Status:  metav1.ConditionUnknown,
+						Status:  metav1.ConditionUnknown, // TODO: should be False
 						Reason:  "Reconciling",
 						Message: "Reconciling",
 					}, claim.Status.Conditions)
@@ -798,7 +797,6 @@ func TestBucketClaimReconcile(t *testing.T) {
 					claim, _ := getClaimAndBucket(bootstrapped)
 					assert.Contains(t, claim.GetFinalizers(), cosiapi.ProtectionFinalizer)
 					assert.Equal(t, initClaim.Spec, claim.Spec)
-					assert.False(t, *claim.Status.ReadyToUse)
 					assert.Equal(t, initClaim.Status.BoundBucketName, claim.Status.BoundBucketName) // still bound to missing bucket
 					assert.Equal(t, initClaim.Status.Protocols, claim.Status.Protocols)
 					cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
@@ -847,7 +845,7 @@ func TestBucketClaimReconcile(t *testing.T) {
 					assert.Empty(t, res)
 
 					initClaim, _ := getClaimAndBucket(bootstrapped)
-					require.True(t, ptr.Deref(initClaim.Status.ReadyToUse, false))
+					cositest.AssertProvisioned(t, initClaim.Status.Conditions)
 
 					// degrade the claim: boundBucketName no longer matches the determined name
 					initClaim.Status.BoundBucketName = "does-not-match-determined-name"
@@ -869,8 +867,6 @@ func TestBucketClaimReconcile(t *testing.T) {
 						Reason:  cosiapi.SucceededConditionReason,
 						Message: "BucketClaim provisioning succeeded",
 					}, claim.Status.Conditions)
-					// the failed reconcile leaves readyToUse untouched too
-					assert.True(t, ptr.Deref(claim.Status.ReadyToUse, false))
 					cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 						Type:    cosiapi.ProvisionFailedConditionType,
 						Status:  metav1.ConditionUnknown,
@@ -911,7 +907,6 @@ func TestBucketClaimReconcile(t *testing.T) {
 			assert.Contains(t, claim.GetFinalizers(), cosiapi.ProtectionFinalizer)
 			status := claim.Status
 			assert.Empty(t, status.BoundBucketName)
-			assert.Equal(t, false, *status.ReadyToUse)
 			assert.Empty(t, status.Protocols)
 			cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 				Type:    cosiapi.ProvisionedConditionType,
@@ -955,7 +950,6 @@ func TestBucketClaimReconcile(t *testing.T) {
 				claim, bucket, _ := getAllClaimResources(copied)
 				assert.Equal(t, "bc-dynamicuid", claim.Status.BoundBucketName)
 				assert.Equal(t, baseBucketClass.Spec.DriverName, bucket.Spec.DriverName)
-				assert.Equal(t, false, *claim.Status.ReadyToUse) // bucket not provisioned by sidecar yet
 				// The earlier class-not-found condition remains: conditions are monotonic, so
 				// the stale Provisioned=False persists until the claim's own provisioning
 				// succeeds.
@@ -977,7 +971,6 @@ func TestBucketClaimReconcile(t *testing.T) {
 					assert.Empty(t, res)
 
 					claim, _, _ := getAllClaimResources(copied)
-					assert.True(t, *claim.Status.ReadyToUse)
 					assert.Equal(t, []cosiapi.ObjectProtocol{cosiapi.ObjectProtocolS3}, claim.Status.Protocols)
 					cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 						Type:    cosiapi.ProvisionedConditionType,
@@ -1010,7 +1003,6 @@ func TestBucketClaimReconcile(t *testing.T) {
 
 			assert.Contains(t, claim.GetFinalizers(), cosiapi.ProtectionFinalizer)
 			assert.Equal(t, baseStaticClaim.Spec, claim.Spec)
-			assert.False(t, *claim.Status.ReadyToUse)
 			assert.Empty(t, claim.Status.BoundBucketName)
 			assert.Empty(t, claim.Status.Protocols)
 			cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
@@ -1061,8 +1053,7 @@ func TestBucketClaimReconcile(t *testing.T) {
 				cositest.NsName(&baseStaticBucket),
 			)
 			require.NoError(t, err)
-			require.NotNil(t, bucket.Status.ReadyToUse)
-			require.True(t, *bucket.Status.ReadyToUse)
+			cositest.AssertProvisioned(t, bucket.Status.Conditions)
 
 			res, err = r.Reconcile(ctx, ctrl.Request{NamespacedName: cositest.NsName(&baseStaticClaim)})
 			assert.NoError(t, err)
@@ -1073,7 +1064,6 @@ func TestBucketClaimReconcile(t *testing.T) {
 			require.NotNil(t, claim)
 			assert.Contains(t, claim.GetFinalizers(), cosiapi.ProtectionFinalizer)
 			assert.Equal(t, "static-bucket", claim.Status.BoundBucketName)
-			assert.Equal(t, bucket.Status.ReadyToUse, claim.Status.ReadyToUse)
 			assert.Equal(t, bucket.Status.Protocols, claim.Status.Protocols)
 			cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 				Type:    cosiapi.ProvisionedConditionType,
@@ -1166,7 +1156,6 @@ func TestBucketClaimReconcile(t *testing.T) {
 					for _, s := range tt.errorContains {
 						assert.Contains(t, provCond.Message, s)
 					}
-					assert.False(t, ptr.Deref(claim.Status.ReadyToUse, true))
 					assert.Empty(t, claim.Status.BoundBucketName)
 					assert.Empty(t, claim.Status.Protocols)
 
@@ -1338,8 +1327,12 @@ func TestBucketClaimReconcile(t *testing.T) {
 			claim, bucket := getClaimAndBucket(bootstrapped)
 			require.NotNil(t, claim)
 			assert.Contains(t, claim.GetFinalizers(), cosiapi.ProtectionFinalizer)
-			assert.False(t, *claim.Status.ReadyToUse)
-			assert.Nil(t, claim.Status.Error)
+			cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+				Type:    cosiapi.ProvisionedConditionType,
+				Status:  metav1.ConditionFalse,
+				Reason:  cosiapi.DeletingConditionReason,
+				Message: "BucketClaim is being deleted",
+			}, claim.Status.Conditions)
 			assert.Nil(t, bucket)
 		})
 	})

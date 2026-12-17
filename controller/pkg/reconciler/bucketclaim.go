@@ -27,7 +27,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -108,9 +107,6 @@ func (r *BucketClaimReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		// TODO: update ProvisionFailed condition here when reason is DriverError
 
 		if conditions.SetStatusConditions(&claim.Status.Conditions, conds...) {
-			if claim.Status.ReadyToUse == nil {
-				claim.Status.ReadyToUse = ptr.To(false)
-			}
 			if updErr := r.Status().Update(ctx, claim); updErr != nil {
 				logger.Error(err, "failed to update BucketClaim conditions after reconcile error", "updateError", updErr)
 				return reconcile.Result{}, err // reconcile needs to run again to ensure status is eventually updated
@@ -276,9 +272,6 @@ func (r *BucketClaimReconciler) mapBucketClassToWaitingBucketClaims(
 
 func (r *BucketClaimReconciler) reconcile(ctx context.Context, logger logr.Logger, claim *cosiapi.BucketClaim) error {
 	if updated := conditions.SetReconciling(&claim.Status.Conditions); updated {
-		if claim.Status.ReadyToUse == nil {
-			claim.Status.ReadyToUse = ptr.To(false)
-		}
 		if err := r.Status().Update(ctx, claim); err != nil {
 			logger.Error(err, "failed to update reconciling status conditions")
 			return err
@@ -368,9 +361,6 @@ func (r *BucketClaimReconciler) reconcile(ctx context.Context, logger logr.Logge
 	// Now that Bucket exists, bind the BucketClaim to it (if not already bound).
 	if claim.Status.BoundBucketName == "" {
 		logger.Info("binding BucketClaim to Bucket")
-		if claim.Status.ReadyToUse == nil {
-			claim.Status.ReadyToUse = ptr.To(false)
-		}
 		claim.Status.BoundBucketName = bucketName
 		if err := r.Status().Update(ctx, claim); err != nil {
 			logger.Error(err, "failed to bind BucketClaim to Bucket")
@@ -382,6 +372,9 @@ func (r *BucketClaimReconciler) reconcile(ctx context.Context, logger logr.Logge
 	if prov == nil || prov.Status != metav1.ConditionTrue {
 		// Bucket not yet provisioned by the driver. The Bucket watch (see SetupWithManager)
 		// re-enqueues this BucketClaim once the Bucket's status is updated.
+
+		// TODO: copy conditions from Bucket
+
 		logger.Info("waiting for Bucket to be provisioned")
 		return nil // TODO: return CosiError indicating Waiting in the future
 	}
@@ -401,7 +394,8 @@ func (r *BucketClaimReconciler) reconcile(ctx context.Context, logger logr.Logge
 		return cosierr.NonRetryableDriverError(fmt.Errorf("provisioned Bucket supports no protocols"))
 	}
 
-	claim.Status.ReadyToUse = bucket.Status.ReadyToUse
+	// TODO: copy conditions from Bucket
+
 	claim.Status.Protocols = bucket.Status.Protocols
 	// The BucketClaim controller is the sole manager of BucketClaim status, so it is responsible
 	// for reporting when claim provisioning is finished. The claim is provisioned once its
@@ -452,12 +446,6 @@ func (r *BucketClaimReconciler) reconcileDelete(
 		logger.Info("waiting for BucketAccess cleanup before deleting BucketClaim",
 			"referencingBucketAccesses", referencingAccessNames)
 		return nil
-	}
-
-	claim.Status.ReadyToUse = ptr.To(false)
-	if err := r.Status().Update(ctx, claim); err != nil {
-		logger.Error(err, "failed to update BucketClaim status before deletion")
-		return fmt.Errorf("failed to update BucketClaim status before deletion: %w", err)
 	}
 
 	bucket := &cosiapi.Bucket{}
@@ -645,7 +633,9 @@ func createIntermediateBucket(
 	if err := client.Get(ctx, classNsName, class); err != nil {
 		if kerrors.IsNotFound(err) {
 			// Stop reconciliation and wait for the BucketClass to be created.
-			// See SetupWithManager for how the watcher is set up.
+			// Opinion: This should cause Provisioned=False (unless it's True) because the end user
+			// is not able to fix the issue without deleting the claim or waiting an unknown time
+			// for the admin to create the class.
 			logger.Error(err, "BucketClass not found")
 			return nil, cosierr.NonRetryableResourcesInvalidError(fmt.Errorf("BucketClass %q not found", className))
 		}
@@ -693,7 +683,6 @@ func generateIntermediateBucket(
 				UID:       claim.UID,
 			},
 		},
-		Status: cosiapi.BucketStatus{},
 	}
 }
 

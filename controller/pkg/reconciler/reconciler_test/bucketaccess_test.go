@@ -24,7 +24,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/container-object-storage-interface/internal/bucketaccess"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -182,10 +181,10 @@ func TestBucketAccessReconcile(t *testing.T) {
 		// reconcile BucketClaims to mirror finished status from Buckets
 		rwClaim, err = controllertest.ReconcileBucketClaim(t, bootstrapped, cositest.NsName(baseReadWriteClaim))
 		require.NoError(t, err)
-		require.True(t, *rwClaim.Status.ReadyToUse)
+		cositest.AssertProvisioned(t, rwClaim.Status.Conditions)
 		roClaim, err = controllertest.ReconcileBucketClaim(t, bootstrapped, cositest.NsName(baseReadOnlyClaim))
 		require.NoError(t, err)
-		require.True(t, *roClaim.Status.ReadyToUse)
+		cositest.AssertProvisioned(t, roClaim.Status.Conditions)
 
 		res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: cositest.NsName(&baseAccess)})
 		assert.NoError(t, err)
@@ -195,7 +194,6 @@ func TestBucketAccessReconcile(t *testing.T) {
 
 		assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
 		status := access.Status
-		assert.False(t, *status.ReadyToUse)
 		assert.Equal(t, "", status.AccountID)
 		assert.Equal(t,
 			[]cosiapi.AccessedBucket{
@@ -331,7 +329,7 @@ func TestBucketAccessReconcile(t *testing.T) {
 		// reconcile BucketClaims to mirror finished status from Buckets
 		rwClaim, err = controllertest.ReconcileBucketClaim(t, bootstrapped, cositest.NsName(baseReadWriteClaim))
 		require.NoError(t, err)
-		require.True(t, *rwClaim.Status.ReadyToUse)
+		cositest.AssertProvisioned(t, rwClaim.Status.Conditions)
 
 		res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: cositest.NsName(&baseAccess)})
 		assert.NoError(t, err)
@@ -341,7 +339,6 @@ func TestBucketAccessReconcile(t *testing.T) {
 
 		assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
 		status := access.Status
-		assert.False(t, *status.ReadyToUse)
 		// waiting for prerequisites is not an error: Provisioned stays Unknown/Reconciling
 		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 			Type:    cosiapi.ProvisionedConditionType,
@@ -408,7 +405,7 @@ func TestBucketAccessReconcile(t *testing.T) {
 		// reconcile BucketClaims to mirror finished status from Buckets
 		roClaim, err = controllertest.ReconcileBucketClaim(t, bootstrapped, cositest.NsName(baseReadOnlyClaim))
 		require.NoError(t, err)
-		require.True(t, *roClaim.Status.ReadyToUse)
+		cositest.AssertProvisioned(t, roClaim.Status.Conditions)
 
 		res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: cositest.NsName(&baseAccess)})
 		assert.NoError(t, err)
@@ -418,7 +415,6 @@ func TestBucketAccessReconcile(t *testing.T) {
 
 		assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
 		status := access.Status
-		assert.False(t, *status.ReadyToUse)
 		// waiting for prerequisites is not an error: Provisioned stays Unknown/Reconciling
 		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 			Type:    cosiapi.ProvisionedConditionType,
@@ -485,7 +481,7 @@ func TestBucketAccessReconcile(t *testing.T) {
 		// reconcile BucketClaims to mirror finished status from Buckets
 		roClaim, err = controllertest.ReconcileBucketClaim(t, bootstrapped, cositest.NsName(baseReadOnlyClaim))
 		require.NoError(t, err)
-		require.True(t, *roClaim.Status.ReadyToUse)
+		cositest.AssertProvisioned(t, roClaim.Status.Conditions)
 
 		// Fully-reconciled read-only claim begins being deleted
 		require.NoError(t, bootstrapped.Client.Delete(ctx, baseReadOnlyClaim.DeepCopy()))
@@ -499,7 +495,6 @@ func TestBucketAccessReconcile(t *testing.T) {
 
 		assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
 		status := access.Status
-		assert.False(t, *status.ReadyToUse)
 		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 			Type:    cosiapi.ProvisionedConditionType,
 			Status:  metav1.ConditionFalse,
@@ -570,10 +565,10 @@ func TestBucketAccessReconcile(t *testing.T) {
 		// reconcile BucketClaims to mirror finished status from Buckets
 		rwClaim, err = controllertest.ReconcileBucketClaim(t, bootstrapped, cositest.NsName(baseReadWriteClaim))
 		require.NoError(t, err)
-		require.True(t, *rwClaim.Status.ReadyToUse)
+		cositest.AssertProvisioned(t, rwClaim.Status.Conditions)
 		gcsClaim, err = controllertest.ReconcileBucketClaim(t, bootstrapped, cositest.NsName(baseGcsClaim))
 		require.NoError(t, err)
-		require.True(t, *gcsClaim.Status.ReadyToUse)
+		cositest.AssertProvisioned(t, gcsClaim.Status.Conditions)
 
 		res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: cositest.NsName(&baseAccess)})
 		assert.Error(t, err)
@@ -584,7 +579,6 @@ func TestBucketAccessReconcile(t *testing.T) {
 
 		assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
 		status := access.Status
-		assert.False(t, *status.ReadyToUse)
 		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 			Type:    cosiapi.ProvisionedConditionType,
 			Status:  metav1.ConditionFalse,
@@ -646,7 +640,6 @@ func TestBucketAccessReconcile(t *testing.T) {
 
 		assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
 		status := access.Status
-		assert.False(t, *status.ReadyToUse)
 		// plain retryable error: Provisioned stays Unknown/Reconciling
 		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 			Type:    cosiapi.ProvisionedConditionType,
@@ -712,7 +705,6 @@ func TestBucketAccessReconcile(t *testing.T) {
 
 		assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
 		status := access.Status
-		assert.False(t, *status.ReadyToUse)
 		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 			Type:    cosiapi.ProvisionedConditionType,
 			Status:  metav1.ConditionFalse,
@@ -787,10 +779,10 @@ func TestBucketAccessReconcile(t *testing.T) {
 		// reconcile BucketClaims to mirror finished status from Buckets
 		rwClaim, err = controllertest.ReconcileBucketClaim(t, bootstrapped, cositest.NsName(baseReadWriteClaim))
 		require.NoError(t, err)
-		require.True(t, *rwClaim.Status.ReadyToUse)
+		cositest.AssertProvisioned(t, rwClaim.Status.Conditions)
 		roClaim, err = controllertest.ReconcileBucketClaim(t, bootstrapped, cositest.NsName(baseReadOnlyClaim))
 		require.NoError(t, err)
-		require.True(t, *roClaim.Status.ReadyToUse)
+		cositest.AssertProvisioned(t, roClaim.Status.Conditions)
 
 		res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: cositest.NsName(&baseAccess)})
 		assert.NoError(t, err)
@@ -800,7 +792,6 @@ func TestBucketAccessReconcile(t *testing.T) {
 
 		assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
 		status := access.Status
-		assert.False(t, *status.ReadyToUse)
 		assert.Equal(t, "", status.AccountID)
 		assert.Equal(t,
 			[]cosiapi.AccessedBucket{
@@ -888,7 +879,6 @@ func TestBucketAccessReconcile(t *testing.T) {
 
 		assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
 		status := access.Status
-		assert.False(t, *status.ReadyToUse)
 		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 			Type:    cosiapi.ProvisionedConditionType,
 			Status:  metav1.ConditionFalse,
@@ -958,7 +948,6 @@ func TestBucketAccessReconcile(t *testing.T) {
 
 		assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
 		status := access.Status
-		assert.False(t, *status.ReadyToUse)
 		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 			Type:    cosiapi.ProvisionedConditionType,
 			Status:  metav1.ConditionFalse,
@@ -1024,7 +1013,6 @@ func TestBucketAccessReconcile(t *testing.T) {
 		access, _, _ = getAccessResources(bootstrapped)
 
 		assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
-		assert.False(t, *access.Status.ReadyToUse)
 		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 			Type:    cosiapi.ProvisionedConditionType,
 			Status:  metav1.ConditionFalse,
@@ -1120,7 +1108,6 @@ func TestBucketAccessReconcile(t *testing.T) {
 		// not downgrade Provisioned=True: Provisioned is monotonic.
 		access := baseAccess.DeepCopy()
 		access.Annotations = map[string]string{cosiapi.ControllerManagementOverrideAnnotation: ""}
-		access.Status.ReadyToUse = ptr.To(false)
 		access.Status.DriverName = s3DriverName
 		access.Status.AuthenticationType = cosiapi.BucketAccessAuthenticationTypeKey
 		access.Status.AccessedBuckets = []cosiapi.AccessedBucket{

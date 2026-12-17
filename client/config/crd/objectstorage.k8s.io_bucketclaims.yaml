@@ -109,6 +109,7 @@ spec:
                 == 1
           status:
             description: status defines the observed state of BucketClaim
+            minProperties: 1
             properties:
               boundBucketName:
                 description: |-
@@ -202,25 +203,6 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
-              error:
-                description: |-
-                  error holds the most recent error message, with a timestamp.
-                  This is cleared when provisioning is successful.
-                minProperties: 0
-                properties:
-                  message:
-                    description: |-
-                      message is a string detailing the encountered error.
-                      NOTE: message will be logged, and it should not contain sensitive information.
-                      Must not exceed 1.5MB.
-                    maxLength: 1572864
-                    minLength: 0
-                    type: string
-                  time:
-                    description: time is the timestamp when the error was encountered.
-                    format: date-time
-                    type: string
-                type: object
               protocols:
                 description: |-
                   protocols is the set of protocols the bound Bucket reports to support. BucketAccesses can
@@ -237,12 +219,6 @@ spec:
                 minItems: 1
                 type: array
                 x-kubernetes-list-type: set
-              readyToUse:
-                description: readyToUse indicates that the bucket is ready for consumption
-                  by workloads.
-                type: boolean
-            required:
-            - readyToUse
             type: object
             x-kubernetes-validations:
             - message: boundBucketName cannot be removed once set

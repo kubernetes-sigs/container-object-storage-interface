@@ -33,7 +33,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -323,7 +322,6 @@ func bucketDeletionTestSuite(t *testing.T,
 			assert.Equal(t, initBucket.Status.BucketID, bucket.Status.BucketID)
 			assert.Equal(t, initBucket.Status.Protocols, bucket.Status.Protocols)
 			assert.Equal(t, initBucket.Status.BucketInfo, bucket.Status.BucketInfo)
-			assert.Equal(t, initBucket.Status.ReadyToUse, bucket.Status.ReadyToUse)
 		})
 
 		t.Run("delete without claim deleting annotation", func(t *testing.T) {
@@ -730,7 +728,7 @@ func bucketSuccessfulProvisionTestSuite(t *testing.T, initBucket *cosiapi.Bucket
 		helper.ValidateGenerateIdRequest(t, generateBucketIdReq, false)
 		helper.ValidateDriverRequest(t, createBucketReq, getBucketReq, []string{helper.ExpectBucketId()})
 
-		// ensure bucket status has error but no other status changes
+		// ensure no bucket status changes (ignoring conditions)
 		bucket := helper.GetBucket(bootstrapped)
 		require.NotNil(t, bucket)
 
@@ -758,7 +756,7 @@ func bucketSuccessfulProvisionTestSuite(t *testing.T, initBucket *cosiapi.Bucket
 
 		requestErr = nil
 
-		t.Run("error cleared", func(t *testing.T) {
+		t.Run("reconcile succeeds after rpc error", func(t *testing.T) {
 			createBucketReq = []*cosiproto.DriverCreateBucketRequest{}         // reset seen rpc calls
 			getBucketReq = []*cosiproto.DriverGetBucketRequest{}               // reset seen rpc calls
 			generateBucketIdReq = []*cosiproto.DriverGenerateBucketIdRequest{} // reset seen rpc calls
@@ -786,7 +784,6 @@ func bucketSuccessfulProvisionTestSuite(t *testing.T, initBucket *cosiapi.Bucket
 			assert.Equal(t, initBucket.Status.BucketID, bucket.Status.BucketID)
 			assert.Equal(t, initBucket.Status.BucketInfo, bucket.Status.BucketInfo)
 			assert.Equal(t, initBucket.Status.Protocols, bucket.Status.Protocols)
-			require.Nil(t, bucket.Status.Error)
 		})
 
 		t.Run("subsequent deletion", func(t *testing.T) {
@@ -885,7 +882,6 @@ func bucketProtoNotSupportedTestSuite(t *testing.T, baseBucket *cosiapi.Bucket, 
 		Reason:  "Reconciling",
 		Message: "Reconciling",
 	}, bucket.Status.Conditions)
-	initBucket.Status.ReadyToUse = ptr.To(false)
 	cositest.AssertStatusEqualIgnoringConditions(t, &bucket.Status, &initBucket.Status)
 
 	// Deletion tests don't apply here because no finalizers present
@@ -945,7 +941,6 @@ func bucketClaimRefInvalidTestSuite(t *testing.T, baseBucket *cosiapi.Bucket, he
 		Reason:  "Reconciling",
 		Message: "Reconciling",
 	}, bucket.Status.Conditions)
-	initBucket.Status.ReadyToUse = ptr.To(false)
 	cositest.AssertStatusEqualIgnoringConditions(t, &bucket.Status, &initBucket.Status)
 
 	t.Run("subsequent deletion", func(t *testing.T) {
@@ -1338,7 +1333,6 @@ func bucketIdPersistenceTestSuite(t *testing.T, initBucket *cosiapi.Bucket, help
 			Reason:  "Reconciling",
 			Message: "Reconciling",
 		}, bucket.Status.Conditions)
-		initBucket.Status.ReadyToUse = ptr.To(false)
 		cositest.AssertStatusEqualIgnoringConditions(t, &bucket.Status, &initBucket.Status)
 
 		t.Run("subsequent deletion", func(t *testing.T) {
@@ -1438,8 +1432,8 @@ func bucketGenerateIdFailureTestSuite(t *testing.T, initBucket *cosiapi.Bucket, 
 		assert.ErrorIs(t, err, reconcile.TerminalError(nil))
 		assert.Empty(t, res)
 
-		// Validate: no ID was persisted, readyToUse stays false, no bucket was provisioned, and
-		// the terminal error surfaces in status.error.
+		// Validate: no ID was persisted, no bucket was provisioned, and the terminal error
+		// surfaces in the Provisioned condition.
 		helper.ValidateDriverRequest(t, createBucketReq, getBucketReq, nil)
 
 		bucket := &cosiapi.Bucket{}
@@ -1464,7 +1458,6 @@ func bucketGenerateIdFailureTestSuite(t *testing.T, initBucket *cosiapi.Bucket, 
 			Reason:  "Reconciling",
 			Message: "Reconciling",
 		}, bucket.Status.Conditions)
-		initBucket.Status.ReadyToUse = ptr.To(false)
 		cositest.AssertStatusEqualIgnoringConditions(t, &bucket.Status, &initBucket.Status)
 
 		t.Run("subsequent deletion", func(t *testing.T) {
@@ -1517,7 +1510,6 @@ func bucketGenerateIdFailureTestSuite(t *testing.T, initBucket *cosiapi.Bucket, 
 			Reason:  "Reconciling",
 			Message: "Reconciling",
 		}, bucket.Status.Conditions)
-		initBucket.Status.ReadyToUse = ptr.To(false)
 		cositest.AssertStatusEqualIgnoringConditions(t, &bucket.Status, &initBucket.Status)
 
 		t.Run("subsequent deletion", func(t *testing.T) {
@@ -1567,7 +1559,6 @@ func bucketGenerateIdFailureTestSuite(t *testing.T, initBucket *cosiapi.Bucket, 
 			Reason:  "Reconciling",
 			Message: "Reconciling",
 		}, bucket.Status.Conditions)
-		initBucket.Status.ReadyToUse = ptr.To(false)
 		cositest.AssertStatusEqualIgnoringConditions(t, &bucket.Status, &initBucket.Status)
 
 		t.Run("subsequent deletion", func(t *testing.T) {

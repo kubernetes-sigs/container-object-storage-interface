@@ -31,7 +31,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -122,9 +121,6 @@ func (r *BucketAccessReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		// TODO: update ProvisionFailed condition here when reason is DriverError
 
 		if conditions.SetStatusConditions(&access.Status.Conditions, conds...) {
-			if access.Status.ReadyToUse == nil {
-				access.Status.ReadyToUse = ptr.To(false)
-			}
 			if updErr := r.Status().Update(ctx, access); updErr != nil {
 				logger.Error(err, "failed to update BucketAccess conditions after non-retryable driver error", "updateError", updErr)
 				return reconcile.Result{}, err // reconcile needs to run again to ensure status is eventually updated
@@ -179,9 +175,6 @@ func (r *BucketAccessReconciler) reconcile(
 	// ensures that any status conditions added to COSI in the future will be added regardless of
 	// whether sidecar or controller is the reconcile owner.
 	if updated := conditions.SetReconciling(&access.Status.Conditions); updated {
-		if access.Status.ReadyToUse == nil {
-			access.Status.ReadyToUse = ptr.To(false)
-		}
 		if err := r.Status().Update(ctx, access); err != nil {
 			logger.Error(err, "failed to update reconciling status conditions")
 			return err
@@ -410,13 +403,12 @@ func getAccountIdIfSet(access *cosiapi.BucketAccess) (string, error) {
 	return access.Status.AccountID, nil
 }
 
-// recordAccountId persists the account ID to status.accountID. This runs before any backend access
-// exists, so readyToUse is hard coded to false.
+// recordAccountId persists the account ID to status.accountID. This runs before any backend
+// access exists.
 func (r *BucketAccessReconciler) recordAccountId(
 	ctx context.Context, logger logr.Logger, access *cosiapi.BucketAccess, accountID string,
 ) error {
 	access.Status.AccountID = accountID
-	access.Status.ReadyToUse = ptr.To(false)
 
 	if err := r.Status().Update(ctx, access); err != nil {
 		logger.Error(err, "failed to update BucketAccess status with the account ID")

@@ -168,10 +168,10 @@ func TestBucketAccessReconciler_Reconcile(t *testing.T) {
 		// reconcile BucketClaims to mirror finished status from Buckets
 		rwClaim, err = controllertest.ReconcileBucketClaim(t, bootstrapped, cositest.NsName(baseReadWriteClaim))
 		require.NoError(t, err)
-		require.True(t, *rwClaim.Status.ReadyToUse)
+		cositest.AssertProvisioned(t, rwClaim.Status.Conditions)
 		roClaim, err = controllertest.ReconcileBucketClaim(t, bootstrapped, cositest.NsName(baseReadOnlyClaim))
 		require.NoError(t, err)
-		require.True(t, *roClaim.Status.ReadyToUse)
+		cositest.AssertProvisioned(t, roClaim.Status.Conditions)
 
 		// initialize the BucketAccess using the COSI Controller logic
 		initAccess, err := controllertest.ReconcileBucketAccess(t, bootstrapped, cositest.NsName(&baseAccess))
@@ -1909,10 +1909,10 @@ func TestBucketAccessReconciler_Reconcile(t *testing.T) {
 			// reconcile BucketClaims to mirror finished status from Buckets
 			initRwClaim, err = controllertest.ReconcileBucketClaim(t, bootstrapped, cositest.NsName(azureRwClaim))
 			require.NoError(t, err)
-			require.True(t, *initRwClaim.Status.ReadyToUse)
+			cositest.AssertProvisioned(t, initRwClaim.Status.Conditions)
 			initRoClaim, err = controllertest.ReconcileBucketClaim(t, bootstrapped, cositest.NsName(azureRoClaim))
 			require.NoError(t, err)
-			require.True(t, *initRoClaim.Status.ReadyToUse)
+			cositest.AssertProvisioned(t, initRoClaim.Status.Conditions)
 
 			// initialize the BucketAccess using the COSI Controller logic
 			initAccess, err := controllertest.ReconcileBucketAccess(t, bootstrapped, cositest.NsName(&azureAccess))
@@ -2174,10 +2174,10 @@ func TestBucketAccessReconciler_Reconcile(t *testing.T) {
 			// reconcile BucketClaims to mirror finished status from Buckets
 			initRwClaim, err = controllertest.ReconcileBucketClaim(t, bootstrapped, cositest.NsName(gcsRwClaim))
 			require.NoError(t, err)
-			require.True(t, *initRwClaim.Status.ReadyToUse)
+			cositest.AssertProvisioned(t, initRwClaim.Status.Conditions)
 			initRoClaim, err = controllertest.ReconcileBucketClaim(t, bootstrapped, cositest.NsName(gcsRoClaim))
 			require.NoError(t, err)
-			require.True(t, *initRoClaim.Status.ReadyToUse)
+			cositest.AssertProvisioned(t, initRoClaim.Status.Conditions)
 
 			// initialize the BucketAccess using the COSI Controller logic
 			initAccess, err := controllertest.ReconcileBucketAccess(t, bootstrapped, cositest.NsName(&gcsAccess))

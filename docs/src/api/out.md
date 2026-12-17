@@ -59,7 +59,7 @@ _Appears in:_
 | `apiVersion` _string_ | APIVersion defines the versioned schema of this representation of an object.<br />Servers should convert recognized schemas to the latest internal value, and<br />may reject unrecognized values.<br />More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources |  | Optional: \{\} <br /> |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  | Optional: \{\} <br /> |
 | `spec` _[BucketSpec](#bucketspec)_ | spec defines the desired state of Bucket |  | Required: \{\} <br /> |
-| `status` _[BucketStatus](#bucketstatus)_ | status defines the observed state of Bucket |  | Optional: \{\} <br /> |
+| `status` _[BucketStatus](#bucketstatus)_ | status defines the observed state of Bucket |  | MinProperties: 1 <br />Optional: \{\} <br /> |
 
 
 #### BucketAccess
@@ -81,7 +81,7 @@ _Appears in:_
 | `apiVersion` _string_ | APIVersion defines the versioned schema of this representation of an object.<br />Servers should convert recognized schemas to the latest internal value, and<br />may reject unrecognized values.<br />More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources |  | Optional: \{\} <br /> |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  | Optional: \{\} <br /> |
 | `spec` _[BucketAccessSpec](#bucketaccessspec)_ | spec defines the desired state of BucketAccess |  | Required: \{\} <br /> |
-| `status` _[BucketAccessStatus](#bucketaccessstatus)_ | status defines the observed state of BucketAccess |  | Optional: \{\} <br /> |
+| `status` _[BucketAccessStatus](#bucketaccessstatus)_ | status defines the observed state of BucketAccess |  | MinProperties: 1 <br />Optional: \{\} <br /> |
 
 
 #### BucketAccessAuthenticationType
@@ -246,7 +246,8 @@ _Appears in:_
 
 BucketAccessStatus defines the observed state of BucketAccess.
 
-
+_Validation:_
+- MinProperties: 1
 
 _Appears in:_
 - [BucketAccess](#bucketaccess)
@@ -254,13 +255,11 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#condition-v1-meta) array_ | conditions represent the current state of the BucketAccess resource.<br />The status of each condition is one of `True`, `False`, or `Unknown`.<br />- `Provisioned` - Indicates whether the backend access was provisioned successfully by the<br />  driver. `False` indicates that provisioning failed and is not expected to succeed later.<br />  Once provisioning succeeds, the status will become `True` and will not transition to<br />  `False` unless there is definite loss of the backend access.<br />- `ProvisionFailed` - Indicates when driver provisioning fails. This may represent a<br />  temporary failure and transitions freely between `True` and `False`.<br />- `ResourcesValidated` - Indicates whether the BucketAccess resource spec is valid and<br />  whether referenced resources (BucketAccessClass, BucketClaims, Secrets) are valid. |  | MaxItems: 3 <br />MinItems: 0 <br />items:XValidation: \{self.type in ["Provisioned", "ProvisionFailed", "ResourcesValidated"] condition type must be one of Provisioned, ProvisionFailed, ResourcesValidated   .type <nil>\} <br />Optional: \{\} <br /> |
-| `readyToUse` _boolean_ | readyToUse indicates that the BucketAccess is ready for consumption by workloads. |  | Required: \{\} <br /> |
 | `accountID` _string_ | accountID is the unique identifier for the backend access known to the driver.<br />The COSI Sidecar populates this field with the driver-generated ID before access is granted.<br />Must be at most 2048 characters and consist only of alphanumeric characters ([a-z0-9A-Z]),<br />dashes (-), dots (.), underscores (_), and forward slash (/). |  | MaxLength: 2048 <br />MinLength: 1 <br />Pattern: `^[a-zA-Z0-9/._-]+$` <br />Optional: \{\} <br /> |
 | `accessedBuckets` _[AccessedBucket](#accessedbucket) array_ | accessedBuckets is a list of Buckets the provisioned access must have permissions for, along<br />with per-Bucket access options. This field is populated by the COSI Controller based on the<br />referenced BucketClaims in the spec. |  | MaxItems: 128 <br />MinItems: 1 <br />Optional: \{\} <br /> |
 | `driverName` _string_ | driverName holds a copy of the BucketAccessClass driver name from the time of BucketAccess<br />provisioning. This field is populated by the COSI Controller.<br />Must be 63 characters or less, beginning and ending with an alphanumeric character<br />([a-z0-9A-Z]) with dashes (-), dots (.), and alphanumerics between. |  | MaxLength: 63 <br />MinLength: 1 <br />Pattern: `^[a-zA-Z0-9]([a-zA-Z0-9\-\.]\{0,61\}[a-zA-Z0-9])?$` <br />Optional: \{\} <br /> |
 | `authenticationType` _[BucketAccessAuthenticationType](#bucketaccessauthenticationtype)_ | authenticationType holds a copy of the BucketAccessClass authentication type from the time of<br />BucketAccess provisioning. This field is populated by the COSI Controller.<br />Possible values:<br /> - Key: clients may use a protocol-appropriate access key to authenticate to the backend object store.<br /> - ServiceAccount: Pods using the ServiceAccount given in spec.serviceAccountName may authenticate to the backend object store automatically. |  | Enum: [Key ServiceAccount] <br />Optional: \{\} <br /> |
 | `parameters` _object (keys:string, values:string)_ | parameters holds a copy of the BucketAccessClass parameters from the time of BucketAccess<br />provisioning. This field is populated by the COSI Controller. |  | MaxProperties: 512 <br />MinProperties: 1 <br />Optional: \{\} <br /> |
-| `error` _[TimestampedError](#timestampederror)_ | error holds the most recent error message, with a timestamp.<br />This is cleared when provisioning is successful. |  | MinProperties: 0 <br />Optional: \{\} <br /> |
 
 
 #### BucketClaim
@@ -282,7 +281,7 @@ _Appears in:_
 | `apiVersion` _string_ | APIVersion defines the versioned schema of this representation of an object.<br />Servers should convert recognized schemas to the latest internal value, and<br />may reject unrecognized values.<br />More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources |  | Optional: \{\} <br /> |
 | `metadata` _[ObjectMeta](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#objectmeta-v1-meta)_ | Refer to Kubernetes API documentation for fields of `metadata`. |  | Optional: \{\} <br /> |
 | `spec` _[BucketClaimSpec](#bucketclaimspec)_ | spec defines the desired state of BucketClaim |  | ExactlyOneOf: [bucketClassName existingBucketName] <br />MinProperties: 1 <br />Required: \{\} <br /> |
-| `status` _[BucketClaimStatus](#bucketclaimstatus)_ | status defines the observed state of BucketClaim |  | Optional: \{\} <br /> |
+| `status` _[BucketClaimStatus](#bucketclaimstatus)_ | status defines the observed state of BucketClaim |  | MinProperties: 1 <br />Optional: \{\} <br /> |
 
 
 #### BucketClaimAccess
@@ -369,7 +368,8 @@ _Appears in:_
 
 BucketClaimStatus defines the observed state of BucketClaim.
 
-
+_Validation:_
+- MinProperties: 1
 
 _Appears in:_
 - [BucketClaim](#bucketclaim)
@@ -378,9 +378,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#condition-v1-meta) array_ | conditions represent the current state of the BucketClaim resource.<br />The status of each condition is one of `True`, `False`, or `Unknown`.<br />- `Provisioned` - Indicates whether the backend bucket was provisioned successfully by the<br />  driver. `False` indicates that provisioning failed and is not expected to succeed later.<br />  Once provisioning succeeds, the status will become `True` and will not transition to<br />  `False` unless there is definite loss of the backend access.<br />- `ProvisionFailed` - Indicates when driver provisioning fails. This may represent a<br />  temporary failure and transitions freely between `True` and `False`.<br />- `ResourcesValidated` - Indicates whether the BucketClaim resource spec is valid and<br />  whether referenced resources (BucketClass, Bucket) are valid. |  | MaxItems: 3 <br />MinItems: 0 <br />items:XValidation: \{self.type in ["Provisioned", "ProvisionFailed", "ResourcesValidated"] condition type must be one of Provisioned, ProvisionFailed, ResourcesValidated   .type <nil>\} <br />Optional: \{\} <br /> |
 | `boundBucketName` _string_ | boundBucketName is the name of the Bucket this BucketClaim is bound to.<br />Must be a valid Kubernetes resource name: at most 253 characters, consisting only of<br />lower-case alphanumeric characters, hyphens, and periods, starting and ending with an<br />alphanumeric character. |  | MaxLength: 253 <br />MinLength: 1 <br />Optional: \{\} <br /> |
-| `readyToUse` _boolean_ | readyToUse indicates that the bucket is ready for consumption by workloads. |  | Required: \{\} <br /> |
 | `protocols` _[ObjectProtocol](#objectprotocol) array_ | protocols is the set of protocols the bound Bucket reports to support. BucketAccesses can<br />request access to this BucketClaim using any of the protocols reported here.<br />Possible values: 'S3', 'Azure', 'GCS'. |  | Enum: [S3 Azure GCS] <br />MaxItems: 3 <br />MinItems: 1 <br />Optional: \{\} <br /> |
-| `error` _[TimestampedError](#timestampederror)_ | error holds the most recent error message, with a timestamp.<br />This is cleared when provisioning is successful. |  | MinProperties: 0 <br />Optional: \{\} <br /> |
 
 
 #### BucketClass
@@ -513,7 +511,8 @@ _Appears in:_
 
 BucketStatus defines the observed state of Bucket.
 
-
+_Validation:_
+- MinProperties: 1
 
 _Appears in:_
 - [Bucket](#bucket)
@@ -521,11 +520,9 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#condition-v1-meta) array_ | conditions represent the current state of the Bucket resource.<br />The status of each condition is one of `True`, `False`, or `Unknown`.<br />- `Provisioned` - Indicates whether the backend bucket was provisioned successfully by the<br />  driver. `False` indicates that provisioning failed and is not expected to succeed later.<br />  Once provisioning succeeds, the status will become `True` and will not transition to<br />  `False` unless there is definite loss of the backend bucket.<br />- `ProvisionFailed` - Indicates when driver provisioning fails. This may represent a<br />  temporary failure and transitions freely between `True` and `False`.<br />- `ResourcesValidated` - Indicates whether the Bucket resource is valid. |  | MaxItems: 3 <br />MinItems: 0 <br />items:XValidation: \{self.type in ["Provisioned", "ProvisionFailed", "ResourcesValidated"] condition type must be one of Provisioned, ProvisionFailed, ResourcesValidated   .type <nil>\} <br />Optional: \{\} <br /> |
-| `readyToUse` _boolean_ | readyToUse indicates that the bucket is ready for consumption by workloads. |  | Required: \{\} <br /> |
 | `bucketID` _string_ | bucketID is the unique identifier for the backend bucket known to the driver.<br />Must be at most 2048 characters and consist only of alphanumeric characters ([a-z0-9A-Z]),<br />dashes (-), dots (.), underscores (_), and forward slash (/). |  | MaxLength: 2048 <br />MinLength: 1 <br />Pattern: `^[a-zA-Z0-9/._-]+$` <br />Optional: \{\} <br /> |
 | `protocols` _[ObjectProtocol](#objectprotocol) array_ | protocols is the set of protocols the Bucket reports to support. BucketAccesses can request<br />access to this Bucket using any of the protocols reported here.<br />Possible values: 'S3', 'Azure', 'GCS'. |  | Enum: [S3 Azure GCS] <br />MaxItems: 3 <br />MinItems: 1 <br />Optional: \{\} <br /> |
 | `bucketInfo` _object (keys:string, values:string)_ | bucketInfo contains info about the bucket reported by the driver, rendered in the<br />well-known env var key format used for the BucketAccess Secret.<br />e.g., AWS_ENDPOINT_URL, AZURE_STORAGE_ACCOUNT.<br />This should not contain any sensitive information. |  | MaxProperties: 128 <br />MinProperties: 1 <br />Optional: \{\} <br /> |
-| `error` _[TimestampedError](#timestampederror)_ | error holds the most recent error message, with a timestamp.<br />This is cleared when provisioning is successful. |  | MinProperties: 0 <br />Optional: \{\} <br /> |
 
 
 #### CosiEnvVar
@@ -610,25 +607,5 @@ _Appears in:_
 | `S3` | ObjectProtocolS3 represents the S3 object protocol type.<br /> |
 | `Azure` | ObjectProtocolS3 represents the Azure Blob object protocol type.<br /> |
 | `GCS` | ObjectProtocolS3 represents the Google Cloud Storage object protocol type.<br /> |
-
-
-#### TimestampedError
-
-
-
-TimestampedError contains an error message with timestamp.
-
-_Validation:_
-- MinProperties: 0
-
-_Appears in:_
-- [BucketAccessStatus](#bucketaccessstatus)
-- [BucketClaimStatus](#bucketclaimstatus)
-- [BucketStatus](#bucketstatus)
-
-| Field | Description | Default | Validation |
-| --- | --- | --- | --- |
-| `time` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.34/#time-v1-meta)_ | time is the timestamp when the error was encountered. |  | Optional: \{\} <br /> |
-| `message` _string_ | message is a string detailing the encountered error.<br />NOTE: message will be logged, and it should not contain sensitive information.<br />Must not exceed 1.5MB. |  | MaxLength: 1572864 <br />MinLength: 0 <br />Optional: \{\} <br /> |
 
 
