@@ -372,7 +372,7 @@ func Test_createIntermediateBucket(t *testing.T) {
 		)
 		assert.Error(t, err)
 		assert.ErrorContains(t, err, "s3-class") // the class name
-		assert.ErrorIs(t, err, cosierr.NonRetryableError(nil))
+		assert.ErrorIs(t, err, cosierr.NonRetryableResourcesInvalidError(nil))
 		assert.Nil(t, bucket)
 	})
 
@@ -388,7 +388,7 @@ func Test_createIntermediateBucket(t *testing.T) {
 			claim, "bc-qwerty",
 		)
 		assert.Error(t, err)
-		assert.ErrorIs(t, err, cosierr.NonRetryableError(nil))
+		assert.ErrorIs(t, err, cosierr.NonRetryableResourcesInvalidError(nil))
 		assert.Nil(t, bucket)
 	})
 
@@ -410,7 +410,7 @@ func Test_createIntermediateBucket(t *testing.T) {
 			claim, "bc-qwerty",
 		)
 		assert.Error(t, err)
-		assert.NotErrorIs(t, err, cosierr.NonRetryableError(nil))
+		assert.NotErrorIs(t, err, &cosierr.CosiError{})
 		assert.Nil(t, bucket)
 	})
 }
