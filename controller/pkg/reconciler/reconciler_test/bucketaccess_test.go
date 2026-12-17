@@ -570,7 +570,7 @@ func TestBucketAccessReconcile(t *testing.T) {
 
 		res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: cositest.NsName(&baseAccess)})
 		assert.Error(t, err)
-		assert.NotErrorIs(t, err, reconcile.TerminalError(nil))
+		assert.ErrorIs(t, err, reconcile.TerminalError(nil))
 		assert.Empty(t, res)
 
 		access, rwClaim, roClaim := getAccessResources(bootstrapped)
