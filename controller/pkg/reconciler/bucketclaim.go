@@ -23,11 +23,9 @@ import (
 
 	"github.com/go-logr/logr"
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -37,6 +35,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	cosiapi "sigs.k8s.io/container-object-storage-interface/client/apis/objectstorage/v1alpha2"
+	internalapi "sigs.k8s.io/container-object-storage-interface/internal/api"
 	"sigs.k8s.io/container-object-storage-interface/internal/conditions"
 	cosierr "sigs.k8s.io/container-object-storage-interface/internal/errors"
 	cosipredicate "sigs.k8s.io/container-object-storage-interface/internal/predicate"
@@ -51,7 +50,7 @@ type BucketClaimReconciler struct {
 // +kubebuilder:rbac:groups=objectstorage.k8s.io,resources=bucketclaims,verbs=get;list;watch;update
 // +kubebuilder:rbac:groups=objectstorage.k8s.io,resources=bucketclaims/status,verbs=get;update
 // +kubebuilder:rbac:groups=objectstorage.k8s.io,resources=bucketclaims/finalizers,verbs=update
-// +kubebuilder:rbac:groups=objectstorage.k8s.io,resources=buckets,verbs=get;list;watch;update
+// +kubebuilder:rbac:groups=objectstorage.k8s.io,resources=buckets,verbs=get;list;watch;create;update;delete
 // +kubebuilder:rbac:groups=objectstorage.k8s.io,resources=bucketclasses,verbs=get;list;watch
 // +kubebuilder:rbac:groups=core,resources=events,verbs=create
 
@@ -108,9 +107,6 @@ func (r *BucketClaimReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		// TODO: update ProvisionFailed condition here when reason is DriverError
 
 		if conditions.SetStatusConditions(&claim.Status.Conditions, conds...) {
-			if claim.Status.ReadyToUse == nil {
-				claim.Status.ReadyToUse = ptr.To(false)
-			}
 			if updErr := r.Status().Update(ctx, claim); updErr != nil {
 				logger.Error(err, "failed to update BucketClaim conditions after reconcile error", "updateError", updErr)
 				return reconcile.Result{}, err // reconcile needs to run again to ensure status is eventually updated
@@ -171,7 +167,8 @@ func (r *BucketClaimReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			handler.EnqueueRequestsFromMapFunc(mapBucketToBucketClaim),
 			builder.WithPredicates(ctrlpredicate.Or(
 				cosipredicate.AnyCreate(),
-				cosipredicate.BucketReadinessStatusChanged(r.Scheme),
+				cosipredicate.ReadinessStatusChanged[*cosiapi.Bucket](r.Scheme),
+				cosipredicate.StatusConditionsChanged[*cosiapi.Bucket](r.Scheme), // mirror Bucket status conditions
 				cosipredicate.AnyDelete(),
 			)),
 		).
@@ -276,9 +273,6 @@ func (r *BucketClaimReconciler) mapBucketClassToWaitingBucketClaims(
 
 func (r *BucketClaimReconciler) reconcile(ctx context.Context, logger logr.Logger, claim *cosiapi.BucketClaim) error {
 	if updated := conditions.SetReconciling(&claim.Status.Conditions); updated {
-		if claim.Status.ReadyToUse == nil {
-			claim.Status.ReadyToUse = ptr.To(false)
-		}
 		if err := r.Status().Update(ctx, claim); err != nil {
 			logger.Error(err, "failed to update reconciling status conditions")
 			return err
@@ -305,7 +299,7 @@ func (r *BucketClaimReconciler) reconcile(ctx context.Context, logger logr.Logge
 
 	logger.V(1).Info("reconciling BucketClaim")
 
-	didAdd := ctrlutil.AddFinalizer(claim, cosiapi.ProtectionFinalizer)
+	didAdd := ctrlutil.AddFinalizer(claim, internalapi.ProtectionFinalizer)
 	if didAdd {
 		if err := r.Update(ctx, claim); err != nil {
 			logger.Error(err, "failed to add protection finalizer")
@@ -368,9 +362,6 @@ func (r *BucketClaimReconciler) reconcile(ctx context.Context, logger logr.Logge
 	// Now that Bucket exists, bind the BucketClaim to it (if not already bound).
 	if claim.Status.BoundBucketName == "" {
 		logger.Info("binding BucketClaim to Bucket")
-		if claim.Status.ReadyToUse == nil {
-			claim.Status.ReadyToUse = ptr.To(false)
-		}
 		claim.Status.BoundBucketName = bucketName
 		if err := r.Status().Update(ctx, claim); err != nil {
 			logger.Error(err, "failed to bind BucketClaim to Bucket")
@@ -378,10 +369,19 @@ func (r *BucketClaimReconciler) reconcile(ctx context.Context, logger logr.Logge
 		}
 	}
 
-	prov := meta.FindStatusCondition(bucket.Status.Conditions, cosiapi.ProvisionedConditionType)
-	if prov == nil || prov.Status != metav1.ConditionTrue {
+	bktProv := conditions.GetStatusConditionStatus(bucket.Status.Conditions, cosiapi.ProvisionedConditionType)
+	if bktProv != metav1.ConditionTrue {
 		// Bucket not yet provisioned by the driver. The Bucket watch (see SetupWithManager)
 		// re-enqueues this BucketClaim once the Bucket's status is updated.
+
+		// Give end users progress updates by copying Bucket status conditions to the BucketClaim.
+		if copyConditionsToClaim(claim, bucket.Status.Conditions) {
+			if err := r.Status().Update(ctx, claim); err != nil {
+				logger.Error(err, "failed to update BucketClaim status conditions with Bucket conditions")
+				return err
+			}
+		}
+
 		logger.Info("waiting for Bucket to be provisioned")
 		return nil // TODO: return CosiError indicating Waiting in the future
 	}
@@ -401,18 +401,9 @@ func (r *BucketClaimReconciler) reconcile(ctx context.Context, logger logr.Logge
 		return cosierr.NonRetryableDriverError(fmt.Errorf("provisioned Bucket supports no protocols"))
 	}
 
-	claim.Status.ReadyToUse = bucket.Status.ReadyToUse
+	// TODO: can we optimize this to only Update() when something changes?
 	claim.Status.Protocols = bucket.Status.Protocols
-	// The BucketClaim controller is the sole manager of BucketClaim status, so it is responsible
-	// for reporting when claim provisioning is finished. The claim is provisioned once its
-	// Bucket is provisioned by the Sidecar.
-	provisionedCond := metav1.Condition{
-		Type:    cosiapi.ProvisionedConditionType,
-		Status:  metav1.ConditionTrue,
-		Reason:  cosiapi.SucceededConditionReason,
-		Message: "BucketClaim provisioning succeeded",
-	}
-	conditions.SetStatusConditions(&claim.Status.Conditions, provisionedCond)
+	copyConditionsToClaim(claim, bucket.Status.Conditions)
 	if err := r.Status().Update(ctx, claim); err != nil {
 		logger.Error(err, "failed to update BucketClaim status after successful provisioning")
 		return err
@@ -452,12 +443,6 @@ func (r *BucketClaimReconciler) reconcileDelete(
 		logger.Info("waiting for BucketAccess cleanup before deleting BucketClaim",
 			"referencingBucketAccesses", referencingAccessNames)
 		return nil
-	}
-
-	claim.Status.ReadyToUse = ptr.To(false)
-	if err := r.Status().Update(ctx, claim); err != nil {
-		logger.Error(err, "failed to update BucketClaim status before deletion")
-		return fmt.Errorf("failed to update BucketClaim status before deletion: %w", err)
 	}
 
 	bucket := &cosiapi.Bucket{}
@@ -537,7 +522,7 @@ func hasBucketAccessReferencesAnnotation(claim *cosiapi.BucketClaim) bool {
 	if claim.Annotations == nil {
 		return false
 	}
-	_, ok := claim.Annotations[cosiapi.HasBucketAccessReferencesAnnotation]
+	_, ok := claim.Annotations[internalapi.HasBucketAccessReferencesAnnotation]
 	return ok
 }
 
@@ -566,7 +551,7 @@ func listReferencingBucketAccessNames(
 func (r *BucketClaimReconciler) removeClaimFinalizer(
 	ctx context.Context, logger logr.Logger, claim *cosiapi.BucketClaim,
 ) error {
-	ctrlutil.RemoveFinalizer(claim, cosiapi.ProtectionFinalizer)
+	ctrlutil.RemoveFinalizer(claim, internalapi.ProtectionFinalizer)
 	if err := r.Update(ctx, claim); err != nil {
 		logger.Error(err, "failed to remove finalizer")
 		return fmt.Errorf("failed to remove finalizer: %w", err)
@@ -577,14 +562,14 @@ func (r *BucketClaimReconciler) removeClaimFinalizer(
 func (r *BucketClaimReconciler) applyBucketClaimIsDeletingAnnotation(
 	ctx context.Context, logger logr.Logger, bucket *cosiapi.Bucket,
 ) error {
-	if _, ok := bucket.Annotations[cosiapi.BucketClaimBeingDeletedAnnotation]; ok {
+	if _, ok := bucket.Annotations[internalapi.BucketClaimBeingDeletedAnnotation]; ok {
 		return nil // already annotated; no need to issue another update
 	}
 
 	if bucket.Annotations == nil {
 		bucket.Annotations = map[string]string{}
 	}
-	bucket.Annotations[cosiapi.BucketClaimBeingDeletedAnnotation] = ""
+	bucket.Annotations[internalapi.BucketClaimBeingDeletedAnnotation] = ""
 	if err := r.Update(ctx, bucket); err != nil {
 		logger.Error(err, "failed to annotate Bucket to indicate BucketClaim is being deleted")
 		return fmt.Errorf("failed to annotate Bucket to indicate BucketClaim is being deleted: %w", err)
@@ -645,7 +630,9 @@ func createIntermediateBucket(
 	if err := client.Get(ctx, classNsName, class); err != nil {
 		if kerrors.IsNotFound(err) {
 			// Stop reconciliation and wait for the BucketClass to be created.
-			// See SetupWithManager for how the watcher is set up.
+			// Opinion: This should cause Provisioned=False (unless it's True) because the end user
+			// is not able to fix the issue without deleting the claim or waiting an unknown time
+			// for the admin to create the class.
 			logger.Error(err, "BucketClass not found")
 			return nil, cosierr.NonRetryableResourcesInvalidError(fmt.Errorf("BucketClass %q not found", className))
 		}
@@ -693,7 +680,6 @@ func generateIntermediateBucket(
 				UID:       claim.UID,
 			},
 		},
-		Status: cosiapi.BucketStatus{},
 	}
 }
 
@@ -765,4 +751,25 @@ func ensureStaticBucketBound(
 		return fmt.Errorf("failed to set bucketClaimRef.UID on Bucket: %w", err)
 	}
 	return nil
+}
+
+func copyConditionsToClaim(claim *cosiapi.BucketClaim, toCopy []metav1.Condition) bool {
+	copied := make([]metav1.Condition, 0, len(toCopy))
+	changed := false
+
+	for _, cond := range toCopy {
+		cpy := cond.DeepCopy()
+		cpy.LastTransitionTime = metav1.Time{} // do not copy transition time
+		cpy.Message = "Bucket reports: " + cpy.Message
+
+		// Special behavior for BucketClaim copying status from Bucket.
+		if cpy.Type == cosiapi.ProvisionedConditionType && cpy.Status == metav1.ConditionFalse {
+			changed = conditions.SetProvisionedFalse(&claim.Status.Conditions, cpy.Reason, cpy.Message) || changed
+			continue
+		}
+
+		copied = append(copied, *cpy)
+	}
+
+	return conditions.SetStatusConditions(&claim.Status.Conditions, copied...) || changed
 }

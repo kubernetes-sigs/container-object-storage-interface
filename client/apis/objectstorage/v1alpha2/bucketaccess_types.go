@@ -124,6 +124,7 @@ type BucketAccessSpec struct {
 // +kubebuilder:validation:XValidation:message="driverName cannot be removed once set",rule="!has(oldSelf.driverName) || has(self.driverName)"
 // +kubebuilder:validation:XValidation:message="authenticationType cannot be removed once set",rule="!has(oldSelf.authenticationType) || has(self.authenticationType)"
 // +kubebuilder:validation:XValidation:message="parameters cannot be removed once set",rule="!has(oldSelf.parameters) || has(self.parameters)"
+// +kubebuilder:validation:MinProperties=1
 type BucketAccessStatus struct {
 	// conditions represent the current state of the BucketAccess resource.
 	// The status of each condition is one of `True`, `False`, or `Unknown`.
@@ -146,10 +147,6 @@ type BucketAccessStatus struct {
 	// +kubebuilder:validation:items:XValidation:rule=`self.type in ["Provisioned", "ProvisionFailed", "ResourcesValidated"]`,message="condition type must be one of Provisioned, ProvisionFailed, ResourcesValidated",fieldPath=.type
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty" patchStrategy:"merge" patchMergeKey:"type"`
-
-	// readyToUse indicates that the BucketAccess is ready for consumption by workloads.
-	// +required
-	ReadyToUse *bool `json:"readyToUse,omitempty"`
 
 	// accountID is the unique identifier for the backend access known to the driver.
 	// The COSI Sidecar populates this field with the driver-generated ID before access is granted.
@@ -200,11 +197,6 @@ type BucketAccessStatus struct {
 	// +kubebuilder:validation:MaxProperties=512
 	// +kubebuilder:validation:XValidation:message="accessedBuckets is immutable once set",rule="self == oldSelf"
 	Parameters map[string]string `json:"parameters,omitempty"`
-
-	// error holds the most recent error message, with a timestamp.
-	// This is cleared when provisioning is successful.
-	// +optional
-	Error *TimestampedError `json:"error,omitempty"`
 }
 
 // BucketClaimAccess selects a BucketClaim for access, defines access parameters for the
@@ -314,4 +306,12 @@ type BucketAccessList struct {
 
 func init() {
 	SchemeBuilder.Register(&BucketAccess{}, &BucketAccessList{})
+}
+
+// Ensure BucketAccess implements ObjectWithStatusConditions interface
+var _ ObjectWithStatusConditions = &BucketAccess{}
+
+// GetStatusConditions implements StatusConditionsGetter, returning the status Conditions.
+func (s *BucketAccess) GetStatusConditions() []metav1.Condition {
+	return s.Status.Conditions
 }

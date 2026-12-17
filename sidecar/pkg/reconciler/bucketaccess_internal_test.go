@@ -31,7 +31,6 @@ import (
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
@@ -234,8 +233,8 @@ func TestBucketAccessReconciler_generateAccountID(t *testing.T) {
 		assertNothingPersisted(t, r, ctx)
 	})
 
-	// Recording persists the ID with readyToUse=false, since no backend access exists yet.
-	t.Run("ID recorded with readyToUse=false", func(t *testing.T) {
+	// Recording persists the ID before any backend access exists.
+	t.Run("ID recorded", func(t *testing.T) {
 		r, access, ctx := newReconciler(t, nil, nil)
 
 		require.NoError(t, r.recordAccountId(ctx, logr.Discard(), access, "cosi-ba-zxcvbn"))
@@ -243,7 +242,7 @@ func TestBucketAccessReconciler_generateAccountID(t *testing.T) {
 		persisted := &cosiapi.BucketAccess{}
 		require.NoError(t, r.Get(ctx, accessNsName, persisted))
 		assert.Equal(t, "cosi-ba-zxcvbn", persisted.Status.AccountID)
-		assert.Equal(t, ptr.To(false), persisted.Status.ReadyToUse)
+		assert.Empty(t, persisted.Status.Conditions) // Provisioned is set by a later reconcile
 	})
 }
 

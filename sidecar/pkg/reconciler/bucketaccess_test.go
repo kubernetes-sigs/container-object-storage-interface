@@ -38,6 +38,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	cosiapi "sigs.k8s.io/container-object-storage-interface/client/apis/objectstorage/v1alpha2"
+	internalapi "sigs.k8s.io/container-object-storage-interface/internal/api"
 	cositest "sigs.k8s.io/container-object-storage-interface/internal/test"
 	controllertest "sigs.k8s.io/container-object-storage-interface/internal/test/controller"
 	sidecartest "sigs.k8s.io/container-object-storage-interface/internal/test/sidecar"
@@ -168,10 +169,10 @@ func TestBucketAccessReconciler_Reconcile(t *testing.T) {
 		// reconcile BucketClaims to mirror finished status from Buckets
 		rwClaim, err = controllertest.ReconcileBucketClaim(t, bootstrapped, cositest.NsName(baseReadWriteClaim))
 		require.NoError(t, err)
-		require.True(t, *rwClaim.Status.ReadyToUse)
+		cositest.AssertProvisioned(t, rwClaim.Status.Conditions)
 		roClaim, err = controllertest.ReconcileBucketClaim(t, bootstrapped, cositest.NsName(baseReadOnlyClaim))
 		require.NoError(t, err)
-		require.True(t, *roClaim.Status.ReadyToUse)
+		cositest.AssertProvisioned(t, roClaim.Status.Conditions)
 
 		// initialize the BucketAccess using the COSI Controller logic
 		initAccess, err := controllertest.ReconcileBucketAccess(t, bootstrapped, cositest.NsName(&baseAccess))
@@ -330,7 +331,7 @@ func TestBucketAccessReconciler_Reconcile(t *testing.T) {
 
 			access, rwBucket, roBucket, rwSec, roSec := getAllResources(bootstrapped)
 
-			assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
+			assert.Contains(t, access.GetFinalizers(), internalapi.ProtectionFinalizer)
 			assert.Equal(t, baseAccess.Spec, access.Spec) // spec should not change from base
 			assert.Equal(t, "cosi-ba-zxcvbn", access.Status.AccountID)
 			// should not modify what the Controller initialized
@@ -358,7 +359,7 @@ func TestBucketAccessReconciler_Reconcile(t *testing.T) {
 			}, access.Status.Conditions)
 
 			for _, s := range []*corev1.Secret{rwSec, roSec} {
-				assert.Contains(t, s.GetFinalizers(), cosiapi.ProtectionFinalizer)
+				assert.Contains(t, s.GetFinalizers(), internalapi.ProtectionFinalizer)
 				require.Len(t, s.OwnerReferences, 1)
 				assert.Equal(t, "zxcvbn", string(s.OwnerReferences[0].UID))
 				assert.Equal(t, "sharedaccesskey", s.StringData[string(cosiapi.CredentialVar_S3_AccessKeyId)])
@@ -435,7 +436,7 @@ func TestBucketAccessReconciler_Reconcile(t *testing.T) {
 
 			access, rwBucket, roBucket, _, _ := getAllResources(bootstrapped)
 
-			assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer) // Controller still needs to clean up
+			assert.Contains(t, access.GetFinalizers(), internalapi.ProtectionFinalizer) // Controller still needs to clean up
 			assert.Equal(t, initAccess.Spec, access.Spec)
 			cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 				Type:    cosiapi.ProvisionedConditionType,
@@ -491,7 +492,7 @@ func TestBucketAccessReconciler_Reconcile(t *testing.T) {
 
 			access, rwBucket, roBucket, _, _ := getAllResources(bootstrapped)
 
-			assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer) // Controller still needs to clean up
+			assert.Contains(t, access.GetFinalizers(), internalapi.ProtectionFinalizer) // Controller still needs to clean up
 			assert.Equal(t, initAccess.Spec, access.Spec)
 			cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 				Type:    cosiapi.ProvisionedConditionType,
@@ -706,7 +707,7 @@ func TestBucketAccessReconciler_Reconcile(t *testing.T) {
 				access, rwBucket, roBucket, _, _ := getAllResources(bootstrapped)
 
 				// access doesn't change
-				assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer) // Controller still needs to clean up
+				assert.Contains(t, access.GetFinalizers(), internalapi.ProtectionFinalizer) // Controller still needs to clean up
 				assert.Equal(t, initAccess.Spec, access.Spec)
 				cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 					Type:    cosiapi.ProvisionedConditionType,
@@ -818,7 +819,7 @@ func TestBucketAccessReconciler_Reconcile(t *testing.T) {
 			assert.Equal(t, preExistingSecret, rwSec)
 
 			// other secret has been reserved successfully
-			assert.Contains(t, roSec.GetFinalizers(), cosiapi.ProtectionFinalizer)
+			assert.Contains(t, roSec.GetFinalizers(), internalapi.ProtectionFinalizer)
 			require.Len(t, roSec.OwnerReferences, 1)
 			assert.Equal(t, "zxcvbn", string(roSec.OwnerReferences[0].UID))
 			assert.Len(t, roSec.StringData, 0)
@@ -843,7 +844,7 @@ func TestBucketAccessReconciler_Reconcile(t *testing.T) {
 
 			access, rwBucket, roBucket, preExistingSecReconciled, _ := getAllResources(bootstrapped)
 
-			assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer) // Controller still needs to clean up
+			assert.Contains(t, access.GetFinalizers(), internalapi.ProtectionFinalizer) // Controller still needs to clean up
 			assert.Equal(t, initAccess.Spec, access.Spec)
 			cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 				Type:    cosiapi.ProvisionedConditionType,
@@ -928,7 +929,7 @@ func TestBucketAccessReconciler_Reconcile(t *testing.T) {
 
 		access, rwBucket, roBucket, _, _ := getAllResources(bootstrapped)
 
-		assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer) // Controller still needs to clean up
+		assert.Contains(t, access.GetFinalizers(), internalapi.ProtectionFinalizer) // Controller still needs to clean up
 		assert.Equal(t, initAccess.Spec, access.Spec)
 		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 			Type:    cosiapi.ProvisionedConditionType,
@@ -1000,7 +1001,7 @@ func TestBucketAccessReconciler_Reconcile(t *testing.T) {
 
 			access, rwBucket, roBucket, rwSec, _ := getAllResources(bootstrapped)
 
-			assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
+			assert.Contains(t, access.GetFinalizers(), internalapi.ProtectionFinalizer)
 			assert.Equal(t, accessWithRepeatedSecret.Spec, access.Spec)
 			cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 				Type:    cosiapi.ProvisionedConditionType,
@@ -1023,7 +1024,7 @@ func TestBucketAccessReconciler_Reconcile(t *testing.T) {
 			cositest.AssertStatusEqualIgnoringConditions(t, &access.Status, &initAccess.Status)
 
 			// first secret has been reserved successfully
-			assert.Contains(t, rwSec.GetFinalizers(), cosiapi.ProtectionFinalizer)
+			assert.Contains(t, rwSec.GetFinalizers(), internalapi.ProtectionFinalizer)
 			require.Len(t, rwSec.OwnerReferences, 1)
 			assert.Equal(t, "zxcvbn", string(rwSec.OwnerReferences[0].UID))
 			assert.Len(t, rwSec.StringData, 0)
@@ -1091,7 +1092,7 @@ func TestBucketAccessReconciler_Reconcile(t *testing.T) {
 
 			access, rwBucket, roBucket, _, _ := getAllResources(bootstrapped)
 
-			assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
+			assert.Contains(t, access.GetFinalizers(), internalapi.ProtectionFinalizer)
 			assert.Equal(t, malformedAccess.Spec, access.Spec)
 			cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 				Type:    cosiapi.ProvisionedConditionType,
@@ -1175,7 +1176,7 @@ func TestBucketAccessReconciler_Reconcile(t *testing.T) {
 
 			access, rwBucket, roBucket, _, _ := getAllResources(bootstrapped)
 
-			assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
+			assert.Contains(t, access.GetFinalizers(), internalapi.ProtectionFinalizer)
 			assert.Equal(t, malformedAccess.Spec, access.Spec)
 			cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 				Type:    cosiapi.ProvisionedConditionType,
@@ -1247,7 +1248,7 @@ func TestBucketAccessReconciler_Reconcile(t *testing.T) {
 			// BucketClaim controller doesn't know how to do deletion to Buckets yet, so simulate Bucket deletion annotation here
 			deletingBucket := initRwBucket.DeepCopy()
 			deletingBucket.Annotations = map[string]string{
-				cosiapi.BucketClaimBeingDeletedAnnotation: "",
+				internalapi.BucketClaimBeingDeletedAnnotation: "",
 			}
 			require.NoError(t, bootstrapped.Client.Update(ctx, deletingBucket))
 
@@ -1260,7 +1261,7 @@ func TestBucketAccessReconciler_Reconcile(t *testing.T) {
 
 			access, rwBucket, roBucket, _, _ := getAllResources(bootstrapped)
 
-			assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
+			assert.Contains(t, access.GetFinalizers(), internalapi.ProtectionFinalizer)
 			assert.Equal(t, baseAccess.Spec, access.Spec)
 			cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 				Type:    cosiapi.ProvisionedConditionType,
@@ -1345,7 +1346,7 @@ func TestBucketAccessReconciler_Reconcile(t *testing.T) {
 
 			access, rwBucket, roBucket, _, _ := getAllResources(bootstrapped)
 
-			assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
+			assert.Contains(t, access.GetFinalizers(), internalapi.ProtectionFinalizer)
 			assert.Equal(t, baseAccess.Spec, access.Spec)
 			cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 				Type:    cosiapi.ProvisionedConditionType,
@@ -1431,7 +1432,7 @@ func TestBucketAccessReconciler_Reconcile(t *testing.T) {
 
 			access, rwBucket, _, _, _ := getAllResources(bootstrapped)
 
-			assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
+			assert.Contains(t, access.GetFinalizers(), internalapi.ProtectionFinalizer)
 			assert.Equal(t, baseAccess.Spec, access.Spec)
 			cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 				Type:    cosiapi.ProvisionedConditionType,
@@ -1515,7 +1516,7 @@ func TestBucketAccessReconciler_Reconcile(t *testing.T) {
 
 			access, rwBucket, roBucket, _, _ := getAllResources(bootstrapped)
 
-			assert.NotContains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer) // should skip reconcile
+			assert.NotContains(t, access.GetFinalizers(), internalapi.ProtectionFinalizer) // should skip reconcile
 			assert.Equal(t, baseAccess.Spec, access.Spec)
 			assert.Equal(t, initAccess.Status, access.Status)
 
@@ -1539,7 +1540,7 @@ func TestBucketAccessReconciler_Reconcile(t *testing.T) {
 			initAccess, initRwBucket, initRoBucket, initRwSec, initRoSec := getAllResources(bootstrapped)
 
 			delAccess := initAccess.DeepCopy()
-			delAccess.Finalizers = append(delAccess.Finalizers, cosiapi.ProtectionFinalizer)
+			delAccess.Finalizers = append(delAccess.Finalizers, internalapi.ProtectionFinalizer)
 			require.NoError(t, bootstrapped.Client.Update(ctx, delAccess)) // put finalizer back before deleting
 			require.NoError(t, bootstrapped.Client.Delete(ctx, delAccess))
 			require.NoError(t, bootstrapped.Client.Get(ctx, cositest.NsName(delAccess), delAccess))
@@ -1552,8 +1553,8 @@ func TestBucketAccessReconciler_Reconcile(t *testing.T) {
 
 			t.Logf("access: %#v", access)
 
-			assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
-			assert.NotContains(t, access.Annotations, cosiapi.SidecarCleanupFinishedAnnotation)
+			assert.Contains(t, access.GetFinalizers(), internalapi.ProtectionFinalizer)
+			assert.NotContains(t, access.Annotations, internalapi.SidecarCleanupFinishedAnnotation)
 			assert.Equal(t, delAccess.ObjectMeta, access.ObjectMeta)
 			assert.Equal(t, initAccess.Spec, access.Spec)
 			assert.Equal(t, initAccess.Status, access.Status)
@@ -1749,7 +1750,7 @@ func TestBucketAccessReconciler_Reconcile(t *testing.T) {
 
 				access, rwBucket, roBucket, rwSec, roSec := getAllResources(bootstrapped)
 
-				assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
+				assert.Contains(t, access.GetFinalizers(), internalapi.ProtectionFinalizer)
 				assert.Equal(t, baseAccess.Spec, access.Spec)
 				cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 					Type:    cosiapi.ProvisionedConditionType,
@@ -1778,7 +1779,7 @@ func TestBucketAccessReconciler_Reconcile(t *testing.T) {
 
 				// secrets should have been created to claim them, but not updated with data
 				for _, s := range []*corev1.Secret{rwSec, roSec} {
-					assert.Contains(t, s.GetFinalizers(), cosiapi.ProtectionFinalizer)
+					assert.Contains(t, s.GetFinalizers(), internalapi.ProtectionFinalizer)
 					require.Len(t, s.OwnerReferences, 1)
 					assert.Len(t, s.StringData, 0)
 				}
@@ -1909,10 +1910,10 @@ func TestBucketAccessReconciler_Reconcile(t *testing.T) {
 			// reconcile BucketClaims to mirror finished status from Buckets
 			initRwClaim, err = controllertest.ReconcileBucketClaim(t, bootstrapped, cositest.NsName(azureRwClaim))
 			require.NoError(t, err)
-			require.True(t, *initRwClaim.Status.ReadyToUse)
+			cositest.AssertProvisioned(t, initRwClaim.Status.Conditions)
 			initRoClaim, err = controllertest.ReconcileBucketClaim(t, bootstrapped, cositest.NsName(azureRoClaim))
 			require.NoError(t, err)
-			require.True(t, *initRoClaim.Status.ReadyToUse)
+			cositest.AssertProvisioned(t, initRoClaim.Status.Conditions)
 
 			// initialize the BucketAccess using the COSI Controller logic
 			initAccess, err := controllertest.ReconcileBucketAccess(t, bootstrapped, cositest.NsName(&azureAccess))
@@ -1958,7 +1959,7 @@ func TestBucketAccessReconciler_Reconcile(t *testing.T) {
 
 			access, rwBucket, roBucket, rwSec, roSec := getAllResources(bootstrapped)
 
-			assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
+			assert.Contains(t, access.GetFinalizers(), internalapi.ProtectionFinalizer)
 			assert.Equal(t, azureAccess.Spec, access.Spec) // spec should not change
 			assert.Equal(t, "cosi-ba-zxcvbn", access.Status.AccountID)
 			assert.Equal(t, initAccess.Status.AccessedBuckets, access.Status.AccessedBuckets)
@@ -1986,7 +1987,7 @@ func TestBucketAccessReconciler_Reconcile(t *testing.T) {
 
 			// ensure secrets are present with info
 			for _, s := range []*corev1.Secret{rwSec, roSec} {
-				assert.Contains(t, s.GetFinalizers(), cosiapi.ProtectionFinalizer)
+				assert.Contains(t, s.GetFinalizers(), internalapi.ProtectionFinalizer)
 				require.Len(t, s.OwnerReferences, 1)
 				assert.Equal(t, "zxcvbn", string(s.OwnerReferences[0].UID))
 			}
@@ -2033,7 +2034,7 @@ func TestBucketAccessReconciler_Reconcile(t *testing.T) {
 
 			access, rwBucket, roBucket, _, _ := getAllResources(bootstrapped)
 
-			assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer) // Controller still needs to clean up
+			assert.Contains(t, access.GetFinalizers(), internalapi.ProtectionFinalizer) // Controller still needs to clean up
 			assert.Equal(t, initAccess.Spec, access.Spec)
 			cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 				Type:    cosiapi.ProvisionedConditionType,
@@ -2174,10 +2175,10 @@ func TestBucketAccessReconciler_Reconcile(t *testing.T) {
 			// reconcile BucketClaims to mirror finished status from Buckets
 			initRwClaim, err = controllertest.ReconcileBucketClaim(t, bootstrapped, cositest.NsName(gcsRwClaim))
 			require.NoError(t, err)
-			require.True(t, *initRwClaim.Status.ReadyToUse)
+			cositest.AssertProvisioned(t, initRwClaim.Status.Conditions)
 			initRoClaim, err = controllertest.ReconcileBucketClaim(t, bootstrapped, cositest.NsName(gcsRoClaim))
 			require.NoError(t, err)
-			require.True(t, *initRoClaim.Status.ReadyToUse)
+			cositest.AssertProvisioned(t, initRoClaim.Status.Conditions)
 
 			// initialize the BucketAccess using the COSI Controller logic
 			initAccess, err := controllertest.ReconcileBucketAccess(t, bootstrapped, cositest.NsName(&gcsAccess))
@@ -2232,7 +2233,7 @@ func TestBucketAccessReconciler_Reconcile(t *testing.T) {
 
 			access, initRwBucket, initRoBucket, rwSec, roSec := getAllResources(bootstrapped)
 
-			assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
+			assert.Contains(t, access.GetFinalizers(), internalapi.ProtectionFinalizer)
 			assert.Equal(t, gcsAccess.Spec, access.Spec) // spec should not change
 			assert.Equal(t, "cosi-ba-zxcvbn", access.Status.AccountID)
 			assert.Equal(t, initAccess.Status.AccessedBuckets, access.Status.AccessedBuckets)
@@ -2260,7 +2261,7 @@ func TestBucketAccessReconciler_Reconcile(t *testing.T) {
 
 			// ensure secrets are present with info
 			for _, s := range []*corev1.Secret{rwSec, roSec} {
-				assert.Contains(t, s.GetFinalizers(), cosiapi.ProtectionFinalizer)
+				assert.Contains(t, s.GetFinalizers(), internalapi.ProtectionFinalizer)
 				require.Len(t, s.OwnerReferences, 1)
 				assert.Equal(t, "zxcvbn", string(s.OwnerReferences[0].UID))
 				assert.Equal(t, "accessid", s.StringData[string(cosiapi.CredentialVar_GCS_AccessId)])
@@ -2314,7 +2315,7 @@ func TestBucketAccessReconciler_Reconcile(t *testing.T) {
 
 			access, rwBucket, roBucket, _, _ := getAllResources(bootstrapped)
 
-			assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer) // Controller still needs to clean up
+			assert.Contains(t, access.GetFinalizers(), internalapi.ProtectionFinalizer) // Controller still needs to clean up
 			assert.Equal(t, access.Spec, access.Spec)
 			cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 				Type:    cosiapi.ProvisionedConditionType,
