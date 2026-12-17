@@ -16,6 +16,20 @@ If your repo has certain guidelines for contribution, put them here ahead of the
 - [Kubernetes Contributor Guide](https://k8s.dev/guide) - Main contributor documentation, or you can just jump directly to the [contributing page](https://k8s.dev/docs/guide/contributing/)
 - [Contributor Cheat Sheet](https://k8s.dev/cheatsheet) - Common resources for existing developers
 
+## Commit Policy
+
+Trivial commits with subjects like "addressing review comments" are not allowed.
+To help avoid this, COSI CI reports failures when Pull Requests contain more than a single commit.
+
+If your PR merits more than one commit, ask maintainers to increase the commit limit.
+Otherwise, squash or fixup commits as below.
+
+```bash
+git rebase -i "$(git merge-base main HEAD)"
+# mark all but the first commit as "squash" or "fixup"
+git push -f
+```
+
 ## Mentorship
 
 - [Mentoring Initiatives](https://k8s.dev/community/mentoring) - We have a diverse set of mentorship programs available that are always looking for volunteers!

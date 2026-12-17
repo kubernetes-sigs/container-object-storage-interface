@@ -1,0 +1,84 @@
+# Lint commits to help maintainers avoid accidentally merging commits that don't meet guidelines.
+name: Commit Lint
+
+on:
+  pull_request:
+    types:
+      - opened
+      - reopened
+      - ready_for_review
+      - synchronize
+      - labeled
+      - unlabeled
+      - edited
+
+permissions:
+  pull-requests: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  commit-lint:
+    runs-on: ubuntu-latest
+    steps:
+      # Prevent contributors from sending multiple commits in a PR with trivial subjects like
+      # "address review comments". Since this check is semantic, we use a good-enough mechanism that
+      # limits PRs to a single commit by default.
+      - name: Limit the number of commits in the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          PULL_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          #!/usr/bin/env bash
+          set -o errexit
+          set -o nounset
+          set -o pipefail
+          set -o xtrace
+
+          max=1  # Default limit 1
+
+          # Raise limit by applying label `commit-count-<n>`, n=[2..5]. Most permissive label wins.
+          labels=$(
+            gh api "repos/${REPOSITORY}/pulls/${PULL_NUMBER}" \
+              --jq '.labels[].name'
+          )
+          while IFS= read -r label; do
+            case "${label}" in
+              commit-count-[2-5])
+                allowed=${label#commit-count-}
+                if (( allowed > max )); then
+                  max=${allowed}
+                fi
+                ;;
+            esac
+          done <<< "${labels}"
+
+          # List and count commits
+          commits=$(
+            gh api --paginate \
+              "repos/${REPOSITORY}/pulls/${PULL_NUMBER}/commits" \
+              --jq '.[] | .sha[0:8] + " " + (.commit.message | split("\n")[0])'
+          )
+          count=$(printf '%s\n' "${commits}" | grep -c .)
+
+          {
+            set +o xtrace
+            echo "Limit for this pull request: ${max} commit(s)"
+            echo "Commits in this pull request (${count}):"
+            for commit in ${commits}; do
+              echo "  ${commit}"
+            done
+          } > /dev/stderr
+
+          if (( count > max )); then
+            { # Reminder! "::error::" tells GH to flag the line as an error message
+              set +o xtrace
+              echo "::error::This pull request has ${count} commits but the limit is ${max}."
+              echo "::error::Please squash your commits into ${max} and force-push the branch,"
+              echo "::error::or ask a maintainer to raise the commit limit."
+            } > /dev/stderr
+            exit 1
+          fi
