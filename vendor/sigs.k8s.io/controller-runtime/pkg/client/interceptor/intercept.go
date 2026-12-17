@@ -1,13 +1,29 @@
+/*
+Copyright The Kubernetes Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
 package interceptor
 
 import (
 	"context"
 
-	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/watch"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 )
 
 // Funcs contains functions that are called instead of the underlying client's methods.
@@ -44,12 +60,19 @@ type interceptor struct {
 
 var _ client.WithWatch = &interceptor{}
 
+// Unwrap returns the client that is wrapped by this interceptor. This is used by consumers that need to
+// access functionality of the wrapped client that is not part of the client.WithWatch interface, such as
+// sigs.k8s.io/controller-runtime/pkg/client/fake.AddIndex.
+func (c interceptor) Unwrap() client.WithWatch {
+	return c.client
+}
+
 func (c interceptor) GroupVersionKindFor(obj runtime.Object) (schema.GroupVersionKind, error) {
 	return c.client.GroupVersionKindFor(obj)
 }
 
-func (c interceptor) IsObjectNamespaced(obj runtime.Object) (bool, error) {
-	return c.client.IsObjectNamespaced(obj)
+func (c interceptor) IsObjectNamespaced(ctx context.Context, obj runtime.Object) (bool, error) {
+	return c.client.IsObjectNamespaced(ctx, obj)
 }
 
 func (c interceptor) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
@@ -128,7 +151,7 @@ func (c interceptor) Scheme() *runtime.Scheme {
 	return c.client.Scheme()
 }
 
-func (c interceptor) RESTMapper() meta.RESTMapper {
+func (c interceptor) RESTMapper() apiutil.RESTMapper {
 	return c.client.RESTMapper()
 }
 

@@ -48,14 +48,16 @@ ensure_shared_mount /run/udev
 mkdir -p "${KIND_LOOP_DEVICE_DIR}"
 for i in $(seq 1 "${KIND_LOOP_DEVICES}"); do
   disk="${KIND_LOOP_DEVICE_DIR}/ceph-osd-${i}.img"
-  if ! run_as_root losetup -j "${disk}" | grep -q "${disk}"; then
+  setup="$(run_as_root losetup -j "${disk}")"
+  if ! grep -q "${disk}" <<<"$setup"; then # Avoid SC2337
     truncate -s 0 "${disk}"
     truncate -s "${KIND_LOOP_DEVICE_SIZE}" "${disk}"
     run_as_root losetup -f --show "${disk}"
   fi
 done
 
-if ! kind get clusters | grep -qx "${KIND_CLUSTER_NAME}"; then
+clusters="$(kind get clusters)"
+if ! grep -qx "${KIND_CLUSTER_NAME}" <<<"$clusters"; then # Avoid SC2337
   kind create cluster \
     --name "${KIND_CLUSTER_NAME}" \
     --config "${KIND_CONFIG}" \

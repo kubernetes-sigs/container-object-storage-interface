@@ -4,7 +4,7 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     api-approved.kubernetes.io: unapproved, experimental v1alpha2 changes
-    controller-gen.kubebuilder.io/version: v0.20.1
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: bucketclaims.objectstorage.k8s.io
 spec:
   group: objectstorage.k8s.io
@@ -105,8 +105,8 @@ spec:
               rule: has(oldSelf.protocols) == has(self.protocols)
             - message: exactly one of the fields in [bucketClassName existingBucketName]
                 must be set
-              rule: '[has(self.bucketClassName),has(self.existingBucketName)].filter(x,x==true).size()
-                == 1'
+              rule: (has(self.bucketClassName)?1:0)+(has(self.existingBucketName)?1:0)
+                == 1
           status:
             description: status defines the observed state of BucketClaim
             properties:
@@ -148,6 +148,7 @@ spec:
                       format: date-time
                       type: string
                     message:
+                      default: ""
                       description: |-
                         message is a human readable message indicating details about the transition.
                         This may be an empty string.
@@ -186,7 +187,6 @@ spec:
                       type: string
                   required:
                   - lastTransitionTime
-                  - message
                   - reason
                   - status
                   - type

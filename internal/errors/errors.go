@@ -99,6 +99,11 @@ func NonRetryableResourcesInvalidError(wrapped error) *CosiError {
 	}
 }
 
+// Error implements Go's error interface.
+func (e *CosiError) Error() string {
+	return e.error.Error()
+}
+
 // This function will return nil if e.error is nil.
 func (e *CosiError) Unwrap() error {
 	return e.error
