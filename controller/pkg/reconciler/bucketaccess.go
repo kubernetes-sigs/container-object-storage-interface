@@ -21,13 +21,13 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"time"
 
 	"github.com/go-logr/logr"
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -37,6 +37,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	cosiapi "sigs.k8s.io/container-object-storage-interface/client/apis/objectstorage/v1alpha2"
+	internalapi "sigs.k8s.io/container-object-storage-interface/internal/api"
 	"sigs.k8s.io/container-object-storage-interface/internal/bucketaccess"
 	"sigs.k8s.io/container-object-storage-interface/internal/conditions"
 	cosierr "sigs.k8s.io/container-object-storage-interface/internal/errors"
@@ -76,33 +77,56 @@ func (r *BucketAccessReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	}
 
 	err := r.reconcile(ctx, logger, access)
-	if err != nil {
-		// Because the BucketAccess status is could be managed by either Sidecar or Controller,
-		// indicate that this error is coming from the Controller.
-		err = fmt.Errorf("COSI Controller error: %w", err)
+	if err == nil { // NO ERROR
+		return reconcile.Result{}, nil
+	}
 
-		// Record any error as a timestamped error in the status.
-		if access.Status.ReadyToUse == nil {
-			access.Status.ReadyToUse = ptr.To(false)
-		}
-		access.Status.Error = cosiapi.NewTimestampedError(time.Now(), err.Error())
-		if updErr := r.Status().Update(ctx, access); updErr != nil {
-			logger.Error(err, "failed to update BucketAccess status after reconcile error", "updateError", updErr)
-			// If status update fails, we must retry the error regardless of the reconcile return.
-			// The reconcile needs to run again to make sure the status is eventually updated.
-			return reconcile.Result{}, err
-		}
+	// Because the BucketAccess status could be managed by either Sidecar or Controller,
+	// indicate that this error is coming from the Controller.
+	err = fmt.Errorf("COSI Controller error: %w", err)
 
-		if errors.Is(err, cosierr.NonRetryableError(nil)) {
-			return reconcile.Result{}, reconcile.TerminalError(err)
-		}
+	cosiErr := &cosierr.CosiError{}
+	if !errors.As(err, &cosiErr) {
 		return reconcile.Result{}, err
 	}
 
-	// NOTE: Do not clear the error in the status on success. Success indicates 1 of 2 things:
-	//   1. BucketAccess was initialized successfully, and it's now owned by the Sidecar
-	//   2. BucketAccess deletion cleanup was just finished, and no status update is needed
+	if reason, ok := cosiErr.ConditionReason(); ok {
+		// When error has ConditionReason set, apply appropriate Condition Reasons.
+		conds := []metav1.Condition{}
 
+		if !cosiErr.Retryable() {
+			// Apply Provisioned=False when a non-retryable error occurs to inform users that
+			// reconciliation cannot succeed with this COSI/driver version.
+			conds = append(conds, metav1.Condition{
+				Type:    cosiapi.ProvisionedConditionType,
+				Status:  metav1.ConditionFalse,
+				Reason:  reason,
+				Message: err.Error(),
+			})
+		} else {
+			// Apply Provisioned=Unknown when a retryable errors occurs to inform users why the
+			// latest reconcile failed. They can decide whether the failure requires action.
+			conds = append(conds, metav1.Condition{
+				Type:    cosiapi.ProvisionedConditionType,
+				Status:  metav1.ConditionUnknown,
+				Reason:  reason,
+				Message: err.Error(),
+			})
+		}
+
+		// TODO: update ProvisionFailed condition here when reason is DriverError
+
+		if conditions.SetStatusConditions(&access.Status.Conditions, conds...) {
+			if updErr := r.Status().Update(ctx, access); updErr != nil {
+				logger.Error(err, "failed to update BucketAccess conditions after reconcile error", "updateError", updErr)
+				return reconcile.Result{}, err // reconcile needs to run again to ensure status is eventually updated
+			}
+		}
+	}
+
+	if !cosiErr.Retryable() {
+		return reconcile.Result{}, reconcile.TerminalError(err)
+	}
 	return reconcile.Result{}, err
 }
 
@@ -177,7 +201,7 @@ func (r *BucketAccessReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(
 			&cosiapi.BucketClaim{},
 			handler.EnqueueRequestsFromMapFunc(r.mapBucketClaimToWaitingBucketAccesses),
-			builder.WithPredicates(cosipredicate.BucketClaimReadinessStatusChanged(r.Scheme)),
+			builder.WithPredicates(cosipredicate.ReadinessStatusChanged[*cosiapi.BucketClaim](r.Scheme)),
 		).
 		Watches(
 			&cosiapi.BucketAccessClass{},
@@ -268,9 +292,6 @@ func (r *BucketAccessReconciler) reconcile(
 	ctx context.Context, logger logr.Logger, access *cosiapi.BucketAccess,
 ) error {
 	if updated := conditions.SetReconciling(&access.Status.Conditions); updated {
-		if access.Status.ReadyToUse == nil {
-			access.Status.ReadyToUse = ptr.To(false)
-		}
 		if err := r.Status().Update(ctx, access); err != nil {
 			logger.Error(err, "failed to update reconciling status conditions")
 			return err
@@ -285,7 +306,7 @@ func (r *BucketAccessReconciler) reconcile(
 	initialized, err := bucketaccess.SidecarRequirementsPresent(&access.Status)
 	if err != nil {
 		logger.Error(err, "processed a degraded BucketAccess")
-		return cosierr.NonRetryableError(fmt.Errorf("processed a degraded BucketAccess: %w", err))
+		return cosierr.NonRetryableResourcesInvalidError(fmt.Errorf("processed a degraded BucketAccess: %w", err))
 	}
 	if initialized {
 		// BucketAccessClass info should only be copied to the BucketAccess status once, upon
@@ -295,14 +316,14 @@ func (r *BucketAccessReconciler) reconcile(
 		// wrong. Sidecar should have ownership, but we determined otherwise, and the Sidecar will
 		// likely also determine us to be the owner.
 		logger.Error(nil, "processed a BucketAccess that should be managed by COSI Sidecar")
-		return cosierr.NonRetryableError(fmt.Errorf("processed a BucketAccess that should be managed by COSI Sidecar"))
+		return cosierr.NonRetryableInternalError(fmt.Errorf("processed a BucketAccess that should be managed by COSI Sidecar"))
 	}
 
 	logger = logger.WithValues("bucketAccessClassName", access.Spec.BucketAccessClassName)
 
 	logger.V(1).Info("initializing BucketAccess")
 
-	didAdd := ctrlutil.AddFinalizer(access, cosiapi.ProtectionFinalizer)
+	didAdd := ctrlutil.AddFinalizer(access, internalapi.ProtectionFinalizer)
 	if didAdd {
 		if err := r.Update(ctx, access); err != nil {
 			logger.Error(err, "failed to add protection finalizer")
@@ -345,8 +366,11 @@ func (r *BucketAccessReconciler) reconcile(
 	if err := r.Get(ctx, classNsName, class); err != nil {
 		if kerrors.IsNotFound(err) {
 			// Stop reconciliation and wait for the BucketAccessClass to be created.
+			// Opinion: This should cause Provisioned=False (unless it's True) because the end user
+			// is not able to fix the issue without deleting the claim or waiting an unknown time
+			// for the admin to create the class.
 			logger.Error(err, "BucketAccessClass not found")
-			return cosierr.NonRetryableError(
+			return cosierr.NonRetryableResourcesInvalidError(
 				fmt.Errorf("BucketAccessClass %q not found", access.Spec.BucketAccessClassName))
 		}
 		logger.Error(err, "failed to get BucketAccessClass")
@@ -355,7 +379,7 @@ func (r *BucketAccessReconciler) reconcile(
 
 	if err := ValidateAccessAgainstClass(&class.Spec, &access.Spec); err != nil {
 		logger.Error(err, "invalid spec against BucketAccessClass requirements")
-		return cosierr.NonRetryableError(err)
+		return cosierr.NonRetryableResourcesInvalidError(err)
 	}
 
 	bucketsByClaimName, err := getBucketsForClaims(ctx, r.Client, claimsByName)
@@ -367,7 +391,7 @@ func (r *BucketAccessReconciler) reconcile(
 	blockers := cannotAccessBucketClaims(claimsByName, access.Spec)
 	if len(blockers) > 0 {
 		logger.Error(nil, "access cannot be provisioned for one or more BucketClaims", "blockers", blockers)
-		return cosierr.NonRetryableError(
+		return cosierr.NonRetryableResourcesInvalidError(
 			fmt.Errorf("access cannot be provisioned for one or more BucketClaims: %v", blockers))
 	}
 
@@ -385,15 +409,13 @@ func (r *BucketAccessReconciler) reconcile(
 		return fmt.Errorf("waiting for BucketClaims to finish provisioning: %w", err)
 	}
 
-	// After this status update, resource management should be handed off to the Sidecar
-	if access.Status.ReadyToUse == nil {
-		access.Status.ReadyToUse = ptr.To(false)
-	}
+	// After this status update, resource management should be handed off to the Sidecar.
+	// The Controller only initializes the BucketAccess; it does not set Provisioned=True.
+	// The Sidecar sets Provisioned=True once the driver grants access.
 	access.Status.AccessedBuckets = accessedBuckets
 	access.Status.DriverName = class.Spec.DriverName
 	access.Status.AuthenticationType = class.Spec.AuthenticationType
 	access.Status.Parameters = class.Spec.Parameters
-	access.Status.Error = nil
 	if err := r.Status().Update(ctx, access); err != nil {
 		logger.Error(err, "failed to update BucketAccess status after successful initialization")
 		return err
@@ -405,6 +427,13 @@ func (r *BucketAccessReconciler) reconcile(
 func (r *BucketAccessReconciler) reconcileDelete(
 	ctx context.Context, logger logr.Logger, access *cosiapi.BucketAccess,
 ) error {
+	if conditions.SetProvisionedFalse(&access.Status.Conditions, cosiapi.DeletingConditionReason, "BucketAccess is being deleted") {
+		if err := r.Status().Update(ctx, access); err != nil {
+			logger.Error(err, "failed to update BucketAccess status before deletion")
+			return fmt.Errorf("failed to update BucketAccess status before deletion: %w", err)
+		}
+	}
+
 	claimsByName, err := getAllBucketClaims(ctx, r.Client, access.Namespace, access.Spec.BucketClaims)
 	if err != nil {
 		logger.Error(err, "failed to get all referenced BucketClaims during deletion")
@@ -431,7 +460,7 @@ func (r *BucketAccessReconciler) reconcileDelete(
 		return err
 	}
 
-	ctrlutil.RemoveFinalizer(access, cosiapi.ProtectionFinalizer)
+	ctrlutil.RemoveFinalizer(access, internalapi.ProtectionFinalizer)
 	if err := r.Update(ctx, access); err != nil {
 		logger.Error(err, "failed to remove finalizer")
 		return fmt.Errorf("failed to remove finalizer: %w", err)
@@ -456,7 +485,7 @@ func validateAllBucketClaimReferencesUnique(claimAccesses []cosiapi.BucketClaimA
 		}
 	}
 	if doErr {
-		return cosierr.NonRetryableError(
+		return cosierr.NonRetryableResourcesInvalidError(
 			fmt.Errorf("one or more BucketClaims are referenced multiple times, with reference counts: %v",
 				claimCounts))
 	}
@@ -515,14 +544,14 @@ func markAllBucketClaimsAsAccessed(
 		if claim.Annotations == nil {
 			claim.Annotations = map[string]string{}
 		}
-		if _, ok := claim.Annotations[cosiapi.HasBucketAccessReferencesAnnotation]; ok {
+		if _, ok := claim.Annotations[internalapi.HasBucketAccessReferencesAnnotation]; ok {
 			continue // already present
 		}
 		// Race condition: this will still attempt to apply the annotation even when the deletion
 		// timestamp is set. This may interrupt an in-progress BucketClaim deletion before the point
 		// of no return, preserving data, or it may be too late. The BucketClaim deletion logic must
 		// handle the unexpected appearance of this annotation at any point.
-		claim.Annotations[cosiapi.HasBucketAccessReferencesAnnotation] = ""
+		claim.Annotations[internalapi.HasBucketAccessReferencesAnnotation] = ""
 		if err := client.Update(ctx, claim); err != nil {
 			errs = append(errs, err)
 		}
@@ -555,7 +584,7 @@ func unmarkUnaccessedBucketClaims(
 		if claim.Annotations == nil {
 			continue // no annotations means not marked
 		}
-		if _, ok := claim.Annotations[cosiapi.HasBucketAccessReferencesAnnotation]; !ok {
+		if _, ok := claim.Annotations[internalapi.HasBucketAccessReferencesAnnotation]; !ok {
 			continue // not marked
 		}
 
@@ -564,7 +593,7 @@ func unmarkUnaccessedBucketClaims(
 		}
 
 		unmarked = append(unmarked, claim.Name)
-		delete(claim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
+		delete(claim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
 		if err := client.Update(ctx, claim); err != nil {
 			errs = append(errs, err)
 		}
@@ -689,7 +718,7 @@ func getBucketsForClaims(
 		}
 		if err := client.Get(ctx, nsName, &bucket); err != nil {
 			if kerrors.IsNotFound(err) {
-				errs = append(errs, cosierr.NonRetryableError(
+				errs = append(errs, cosierr.NonRetryableResourcesInvalidError(
 					fmt.Errorf("unrecoverable degradation: Bucket %q for BucketClaim %q has gone missing: %w",
 						claim.Status.BoundBucketName, claimName, err)))
 				continue
@@ -788,7 +817,8 @@ func waitingOnBucketClaims(
 		// The real thing we are waiting on is for the BucketClaim to be provisioned.
 		// Beyond assumption/type checking, the checks above provide more detailed feedback to help
 		// users debug issues more easily.
-		if !ptr.Deref(claim.Status.ReadyToUse, false) {
+		prov := meta.FindStatusCondition(claim.Status.Conditions, cosiapi.ProvisionedConditionType)
+		if prov == nil || prov.Status != metav1.ConditionTrue {
 			waitMsgs = append(waitMsgs, fmt.Sprintf("waiting for BucketClaim %q to finish provisioning Bucket %q",
 				claimName, claim.Status.BoundBucketName))
 			continue

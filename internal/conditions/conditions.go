@@ -130,3 +130,15 @@ func SetReconciling(conditions *[]metav1.Condition) bool {
 
 	return anyChanged
 }
+
+// GetStatusConditionStatus returns the status of the condition with the given type, with default
+// ConditionUnknown. Avoids nil checks of meta.FindStatusCondition().
+// Use this only for COSI conditions that are expected to be present.
+func GetStatusConditionStatus(conditions []metav1.Condition, conditionType string) metav1.ConditionStatus {
+	cond := meta.FindStatusCondition(conditions, conditionType)
+	if cond == nil {
+		return metav1.ConditionUnknown
+	}
+
+	return cond.Status
+}

@@ -24,13 +24,13 @@ import (
 	"github.com/stretchr/testify/require"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
 	cosiapi "sigs.k8s.io/container-object-storage-interface/client/apis/objectstorage/v1alpha2"
+	internalapi "sigs.k8s.io/container-object-storage-interface/internal/api"
 )
 
 func Test_toTypedOrLogError(t *testing.T) {
@@ -86,7 +86,7 @@ func TestDeletionTimestampAdded(t *testing.T) {
 func TestBucketClaimBeingDeletedAnnotationAdded(t *testing.T) {
 	old := &cosiapi.Bucket{}
 	annotated := old.DeepCopy()
-	annotated.Annotations = map[string]string{cosiapi.BucketClaimBeingDeletedAnnotation: ""}
+	annotated.Annotations = map[string]string{internalapi.BucketClaimBeingDeletedAnnotation: ""}
 
 	predicate := BucketClaimBeingDeletedAnnotationAdded()
 
@@ -121,85 +121,79 @@ func Test_handoffOccurred(t *testing.T) {
 
 }
 
-func TestBucketReadinessStatusChanged(t *testing.T) {
+func TestReadinessStatusChanged(t *testing.T) {
 	scheme := runtime.NewScheme()
 	err := cosiapi.AddToScheme(scheme)
 	require.NoError(t, err)
 
-	predicate := BucketReadinessStatusChanged(scheme)
+	// Test functionality using the Bucket type
+	predicate := ReadinessStatusChanged[*cosiapi.Bucket](scheme)
 
-	nilReadyBucket := &cosiapi.Bucket{}
-	notReadyBucket := nilReadyBucket.DeepCopy()
-	notReadyBucket.Status.ReadyToUse = ptr.To(false)
-	readyBucket := nilReadyBucket.DeepCopy()
-	readyBucket.Status.ReadyToUse = ptr.To(true)
+	_ = ReadinessStatusChanged[*cosiapi.BucketClaim](scheme)  // compile check for BucketClaim
+	_ = ReadinessStatusChanged[*cosiapi.BucketAccess](scheme) // compile check for BucketAccess
 
-	// all permutations of readiness changes; nil is treated the same as false
-	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: nilReadyBucket, ObjectNew: nilReadyBucket.DeepCopy()}))
-	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: nilReadyBucket, ObjectNew: notReadyBucket}))
-	assert.True(t, predicate.Update(event.UpdateEvent{ObjectOld: nilReadyBucket, ObjectNew: readyBucket}))
-	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: notReadyBucket, ObjectNew: nilReadyBucket}))
-	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: notReadyBucket, ObjectNew: notReadyBucket.DeepCopy()}))
-	assert.True(t, predicate.Update(event.UpdateEvent{ObjectOld: notReadyBucket, ObjectNew: readyBucket}))
-	assert.True(t, predicate.Update(event.UpdateEvent{ObjectOld: readyBucket, ObjectNew: nilReadyBucket}))
-	assert.True(t, predicate.Update(event.UpdateEvent{ObjectOld: readyBucket, ObjectNew: notReadyBucket}))
-	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: readyBucket, ObjectNew: readyBucket.DeepCopy()}))
+	// newBucketWithProvisioned returns a Bucket whose Provisioned condition has the given status.
+	// An empty status returns a Bucket with no conditions (treated the same as Unknown).
+	newBucketWithProvisioned := func(status meta.ConditionStatus) *cosiapi.Bucket {
+		b := &cosiapi.Bucket{}
+		if status != "" {
+			b.Status.Conditions = []meta.Condition{
+				{
+					Type:               cosiapi.ProvisionedConditionType,
+					Status:             status,
+					Reason:             "TestReason",
+					Message:            "test message",
+					LastTransitionTime: meta.Now(),
+				},
+			}
+		}
+		return b
+	}
+
+	nilCondBucket := newBucketWithProvisioned("") // no Provisioned condition: treated as Unknown
+	unknownBucket := newBucketWithProvisioned(meta.ConditionUnknown)
+	falseBucket := newBucketWithProvisioned(meta.ConditionFalse)
+	trueBucket := newBucketWithProvisioned(meta.ConditionTrue)
+
+	// all permutations of provisioning status changes; a missing condition is treated as Unknown
+	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: nilCondBucket, ObjectNew: nilCondBucket.DeepCopy()}))
+	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: nilCondBucket, ObjectNew: unknownBucket}))
+	assert.True(t, predicate.Update(event.UpdateEvent{ObjectOld: nilCondBucket, ObjectNew: falseBucket}))
+	assert.True(t, predicate.Update(event.UpdateEvent{ObjectOld: nilCondBucket, ObjectNew: trueBucket}))
+	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: unknownBucket, ObjectNew: nilCondBucket}))
+	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: unknownBucket, ObjectNew: unknownBucket.DeepCopy()}))
+	assert.True(t, predicate.Update(event.UpdateEvent{ObjectOld: unknownBucket, ObjectNew: falseBucket}))
+	assert.True(t, predicate.Update(event.UpdateEvent{ObjectOld: unknownBucket, ObjectNew: trueBucket}))
+	assert.True(t, predicate.Update(event.UpdateEvent{ObjectOld: falseBucket, ObjectNew: nilCondBucket}))
+	assert.True(t, predicate.Update(event.UpdateEvent{ObjectOld: falseBucket, ObjectNew: unknownBucket}))
+	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: falseBucket, ObjectNew: falseBucket.DeepCopy()}))
+	assert.True(t, predicate.Update(event.UpdateEvent{ObjectOld: falseBucket, ObjectNew: trueBucket}))
+	assert.True(t, predicate.Update(event.UpdateEvent{ObjectOld: trueBucket, ObjectNew: nilCondBucket}))
+	assert.True(t, predicate.Update(event.UpdateEvent{ObjectOld: trueBucket, ObjectNew: unknownBucket}))
+	assert.True(t, predicate.Update(event.UpdateEvent{ObjectOld: trueBucket, ObjectNew: falseBucket}))
+	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: trueBucket, ObjectNew: trueBucket.DeepCopy()}))
 
 	// other status fields changing alone is ignored
-	bucketWithDetails := readyBucket.DeepCopy()
+	bucketWithDetails := trueBucket.DeepCopy()
 	bucketWithDetails.Status.BucketID = "some-bucket-id"
 	bucketWithDetails.Status.Protocols = []cosiapi.ObjectProtocol{cosiapi.ObjectProtocolS3}
-	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: readyBucket, ObjectNew: bucketWithDetails}))
+	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: trueBucket, ObjectNew: bucketWithDetails}))
+
+	// reason/message changing without a status change is ignored
+	bucketWithMessage := trueBucket.DeepCopy()
+	bucketWithMessage.Status.Conditions[0].Reason = "SomeOtherReason"
+	bucketWithMessage.Status.Conditions[0].Message = "some other message"
+	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: trueBucket, ObjectNew: bucketWithMessage}))
 
 	// non-Bucket objects are ignored
 	claim := &cosiapi.BucketClaim{}
-	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: claim, ObjectNew: readyBucket}))
-	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: readyBucket, ObjectNew: claim}))
+	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: claim, ObjectNew: trueBucket}))
+	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: trueBucket, ObjectNew: claim}))
 
 	// non-Update events are ignored
-	assert.False(t, predicate.Create(event.CreateEvent{Object: readyBucket}))
-	assert.False(t, predicate.Delete(event.DeleteEvent{Object: readyBucket}))
-	assert.False(t, predicate.Generic(event.GenericEvent{Object: readyBucket}))
-}
-
-func TestBucketClaimReadinessStatusChanged(t *testing.T) {
-	scheme := runtime.NewScheme()
-	err := cosiapi.AddToScheme(scheme)
-	require.NoError(t, err)
-
-	predicate := BucketClaimReadinessStatusChanged(scheme)
-
-	nilReadyClaim := &cosiapi.BucketClaim{}
-	notReadyClaim := nilReadyClaim.DeepCopy()
-	notReadyClaim.Status.ReadyToUse = ptr.To(false)
-	readyClaim := nilReadyClaim.DeepCopy()
-	readyClaim.Status.ReadyToUse = ptr.To(true)
-
-	// all permutations of readiness changes; nil is treated the same as false
-	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: nilReadyClaim, ObjectNew: nilReadyClaim.DeepCopy()}))
-	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: nilReadyClaim, ObjectNew: notReadyClaim}))
-	assert.True(t, predicate.Update(event.UpdateEvent{ObjectOld: nilReadyClaim, ObjectNew: readyClaim}))
-	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: notReadyClaim, ObjectNew: nilReadyClaim}))
-	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: notReadyClaim, ObjectNew: notReadyClaim.DeepCopy()}))
-	assert.True(t, predicate.Update(event.UpdateEvent{ObjectOld: notReadyClaim, ObjectNew: readyClaim}))
-	assert.True(t, predicate.Update(event.UpdateEvent{ObjectOld: readyClaim, ObjectNew: nilReadyClaim}))
-	assert.True(t, predicate.Update(event.UpdateEvent{ObjectOld: readyClaim, ObjectNew: notReadyClaim}))
-	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: readyClaim, ObjectNew: readyClaim.DeepCopy()}))
-
-	// other status fields changing alone is ignored
-	boundClaim := notReadyClaim.DeepCopy()
-	boundClaim.Status.BoundBucketName = "some-bucket"
-	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: notReadyClaim, ObjectNew: boundClaim}))
-
-	// non-BucketClaim objects are ignored
-	bucket := &cosiapi.Bucket{}
-	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: bucket, ObjectNew: readyClaim}))
-	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: readyClaim, ObjectNew: bucket}))
-
-	// non-Update events are ignored
-	assert.False(t, predicate.Create(event.CreateEvent{Object: readyClaim}))
-	assert.False(t, predicate.Delete(event.DeleteEvent{Object: readyClaim}))
-	assert.False(t, predicate.Generic(event.GenericEvent{Object: readyClaim}))
+	assert.False(t, predicate.Create(event.CreateEvent{Object: trueBucket}))
+	assert.False(t, predicate.Delete(event.DeleteEvent{Object: trueBucket}))
+	assert.False(t, predicate.Generic(event.GenericEvent{Object: trueBucket}))
 }
 
 func TestHasBucketAccessRefsRemovedWhileDeleting(t *testing.T) {
@@ -215,11 +209,11 @@ func TestHasBucketAccessRefsRemovedWhileDeleting(t *testing.T) {
 	unmarked.DeletionTimestamp = &deletionTimestamp
 
 	marked := unmarked.DeepCopy()
-	marked.Annotations = map[string]string{cosiapi.HasBucketAccessReferencesAnnotation: ""}
+	marked.Annotations = map[string]string{internalapi.HasBucketAccessReferencesAnnotation: ""}
 
 	notDeleting := &cosiapi.BucketClaim{}
 	notDeletingMarked := notDeleting.DeepCopy()
-	notDeletingMarked.Annotations = map[string]string{cosiapi.HasBucketAccessReferencesAnnotation: ""}
+	notDeletingMarked.Annotations = map[string]string{internalapi.HasBucketAccessReferencesAnnotation: ""}
 
 	// reconcile if annotation removed
 	assert.True(t, predicate.Update(event.UpdateEvent{ObjectOld: marked, ObjectNew: unmarked}))

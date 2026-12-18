@@ -25,6 +25,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	cosiapi "sigs.k8s.io/container-object-storage-interface/client/apis/objectstorage/v1alpha2"
+	internalapi "sigs.k8s.io/container-object-storage-interface/internal/api"
 )
 
 func TestManagedBySidecar(t *testing.T) {
@@ -95,7 +96,7 @@ func TestManagedBySidecar(t *testing.T) {
 					Name:      "my-access",
 					Namespace: "tenant",
 					Finalizers: []string{
-						cosiapi.ProtectionFinalizer,
+						internalapi.ProtectionFinalizer,
 						"something-else",
 					},
 					Annotations: map[string]string{
@@ -141,14 +142,14 @@ func TestManagedBySidecar(t *testing.T) {
 			}
 
 			if tt.hasSidecarCleanupFinishedAnnotation {
-				copy.Annotations[cosiapi.SidecarCleanupFinishedAnnotation] = ""
+				copy.Annotations[internalapi.SidecarCleanupFinishedAnnotation] = ""
 			}
 
 			got := ManagedBySidecar(copy)
 			assert.Equal(t, tt.want, got)
 
 			// for all cases,applying the controller override annotation makes it controller-managed
-			copy.Annotations[cosiapi.ControllerManagementOverrideAnnotation] = ""
+			copy.Annotations[internalapi.ControllerManagementOverrideAnnotation] = ""
 			withOverride := ManagedBySidecar(copy)
 			assert.False(t, withOverride)
 		})
