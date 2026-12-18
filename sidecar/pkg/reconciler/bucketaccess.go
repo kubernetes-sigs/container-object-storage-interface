@@ -39,6 +39,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	cosiapi "sigs.k8s.io/container-object-storage-interface/client/apis/objectstorage/v1alpha2"
+	internalapi "sigs.k8s.io/container-object-storage-interface/internal/api"
 	"sigs.k8s.io/container-object-storage-interface/internal/bucketaccess"
 	"sigs.k8s.io/container-object-storage-interface/internal/conditions"
 	cosierr "sigs.k8s.io/container-object-storage-interface/internal/errors"
@@ -201,7 +202,7 @@ func (r *BucketAccessReconciler) reconcile(
 
 	logger.V(1).Info("reconciling BucketAccess")
 
-	didAdd := ctrlutil.AddFinalizer(access, cosiapi.ProtectionFinalizer)
+	didAdd := ctrlutil.AddFinalizer(access, internalapi.ProtectionFinalizer)
 	if didAdd {
 		if err := r.Update(ctx, access); err != nil {
 			logger.Error(err, "failed to add protection finalizer")
@@ -447,7 +448,7 @@ func (r *BucketAccessReconciler) reconcileDelete(
 	if access.Annotations == nil {
 		access.Annotations = make(map[string]string)
 	}
-	access.Annotations[cosiapi.SidecarCleanupFinishedAnnotation] = "" // handoff/hand-back annotation
+	access.Annotations[internalapi.SidecarCleanupFinishedAnnotation] = "" // handoff/hand-back annotation
 	if err := r.Update(ctx, access); err != nil {
 		logger.Error(err, "failed to update BucketAccess after successful access revocation")
 		return fmt.Errorf("failed to update BucketAccess after successful access revocation: %w", err)
@@ -853,7 +854,7 @@ func (r *BucketAccessReconciler) getAndValidateAllAccessedBuckets(
 func (r *BucketAccessReconciler) validateBucketIsReadyForAccess(b *cosiapi.Bucket, expectedBucketID string) error {
 	errs := []error{}
 
-	if _, ok := b.Annotations[cosiapi.BucketClaimBeingDeletedAnnotation]; ok {
+	if _, ok := b.Annotations[internalapi.BucketClaimBeingDeletedAnnotation]; ok {
 		//nolint:staticcheck // ST1005: okay to capitalize resource kind
 		errs = append(errs, fmt.Errorf("BucketClaim for Bucket %q is deleting", b.Name))
 	}
@@ -1000,7 +1001,7 @@ func (r *BucketAccessReconciler) updateExistingAccessSecretMetadata(
 // Set required metadata on a BucketAccess's access Secret.
 // Importantly (but not exclusively), ensure the protection finalizer is present.
 func setAccessSecretRequiredMetadata(secret *corev1.Secret) {
-	ctrlutil.AddFinalizer(secret, cosiapi.ProtectionFinalizer)
+	ctrlutil.AddFinalizer(secret, internalapi.ProtectionFinalizer)
 
 	// TODO: Consider using Secret type to help hint about COSI usage and the object protocol type?
 	secret.Type = corev1.SecretTypeOpaque
@@ -1037,7 +1038,7 @@ func (r *BucketAccessReconciler) deleteOwnedAccessSecrets(
 			continue
 		}
 
-		ctrlutil.RemoveFinalizer(secret, cosiapi.ProtectionFinalizer)
+		ctrlutil.RemoveFinalizer(secret, internalapi.ProtectionFinalizer)
 		if err := r.Update(ctx, secret); err != nil {
 			errs = append(errs, fmt.Errorf("failed to remove protection finalizer from access Secret: %w", err))
 			continue

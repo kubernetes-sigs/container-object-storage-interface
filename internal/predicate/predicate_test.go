@@ -30,6 +30,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
 	cosiapi "sigs.k8s.io/container-object-storage-interface/client/apis/objectstorage/v1alpha2"
+	internalapi "sigs.k8s.io/container-object-storage-interface/internal/api"
 )
 
 func Test_toTypedOrLogError(t *testing.T) {
@@ -85,7 +86,7 @@ func TestDeletionTimestampAdded(t *testing.T) {
 func TestBucketClaimBeingDeletedAnnotationAdded(t *testing.T) {
 	old := &cosiapi.Bucket{}
 	annotated := old.DeepCopy()
-	annotated.Annotations = map[string]string{cosiapi.BucketClaimBeingDeletedAnnotation: ""}
+	annotated.Annotations = map[string]string{internalapi.BucketClaimBeingDeletedAnnotation: ""}
 
 	predicate := BucketClaimBeingDeletedAnnotationAdded()
 
@@ -120,12 +121,16 @@ func Test_handoffOccurred(t *testing.T) {
 
 }
 
-func TestBucketReadinessStatusChanged(t *testing.T) {
+func TestReadinessStatusChanged(t *testing.T) {
 	scheme := runtime.NewScheme()
 	err := cosiapi.AddToScheme(scheme)
 	require.NoError(t, err)
 
-	predicate := BucketReadinessStatusChanged(scheme)
+	// Test functionality using the Bucket type
+	predicate := ReadinessStatusChanged[*cosiapi.Bucket](scheme)
+
+	_ = ReadinessStatusChanged[*cosiapi.BucketClaim](scheme)  // compile check for BucketClaim
+	_ = ReadinessStatusChanged[*cosiapi.BucketAccess](scheme) // compile check for BucketAccess
 
 	// newBucketWithProvisioned returns a Bucket whose Provisioned condition has the given status.
 	// An empty status returns a Bucket with no conditions (treated the same as Unknown).
@@ -191,70 +196,6 @@ func TestBucketReadinessStatusChanged(t *testing.T) {
 	assert.False(t, predicate.Generic(event.GenericEvent{Object: trueBucket}))
 }
 
-func TestBucketClaimReadinessStatusChanged(t *testing.T) {
-	scheme := runtime.NewScheme()
-	err := cosiapi.AddToScheme(scheme)
-	require.NoError(t, err)
-
-	predicate := BucketClaimReadinessStatusChanged(scheme)
-
-	// newClaimWithProvisioned returns a BucketClaim whose Provisioned condition has the given
-	// status. An empty status returns a BucketClaim with no conditions (treated as Unknown).
-	newClaimWithProvisioned := func(status meta.ConditionStatus) *cosiapi.BucketClaim {
-		c := &cosiapi.BucketClaim{}
-		if status != "" {
-			c.Status.Conditions = []meta.Condition{
-				{
-					Type:               cosiapi.ProvisionedConditionType,
-					Status:             status,
-					Reason:             "TestReason",
-					Message:            "test message",
-					LastTransitionTime: meta.Now(),
-				},
-			}
-		}
-		return c
-	}
-
-	nilCondClaim := newClaimWithProvisioned("") // no Provisioned condition: treated as Unknown
-	unknownClaim := newClaimWithProvisioned(meta.ConditionUnknown)
-	falseClaim := newClaimWithProvisioned(meta.ConditionFalse)
-	trueClaim := newClaimWithProvisioned(meta.ConditionTrue)
-
-	// all permutations of provisioning status changes; a missing condition is treated as Unknown
-	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: nilCondClaim, ObjectNew: nilCondClaim.DeepCopy()}))
-	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: nilCondClaim, ObjectNew: unknownClaim}))
-	assert.True(t, predicate.Update(event.UpdateEvent{ObjectOld: nilCondClaim, ObjectNew: falseClaim}))
-	assert.True(t, predicate.Update(event.UpdateEvent{ObjectOld: nilCondClaim, ObjectNew: trueClaim}))
-	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: unknownClaim, ObjectNew: nilCondClaim}))
-	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: unknownClaim, ObjectNew: unknownClaim.DeepCopy()}))
-	assert.True(t, predicate.Update(event.UpdateEvent{ObjectOld: unknownClaim, ObjectNew: falseClaim}))
-	assert.True(t, predicate.Update(event.UpdateEvent{ObjectOld: unknownClaim, ObjectNew: trueClaim}))
-	assert.True(t, predicate.Update(event.UpdateEvent{ObjectOld: falseClaim, ObjectNew: nilCondClaim}))
-	assert.True(t, predicate.Update(event.UpdateEvent{ObjectOld: falseClaim, ObjectNew: unknownClaim}))
-	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: falseClaim, ObjectNew: falseClaim.DeepCopy()}))
-	assert.True(t, predicate.Update(event.UpdateEvent{ObjectOld: falseClaim, ObjectNew: trueClaim}))
-	assert.True(t, predicate.Update(event.UpdateEvent{ObjectOld: trueClaim, ObjectNew: nilCondClaim}))
-	assert.True(t, predicate.Update(event.UpdateEvent{ObjectOld: trueClaim, ObjectNew: unknownClaim}))
-	assert.True(t, predicate.Update(event.UpdateEvent{ObjectOld: trueClaim, ObjectNew: falseClaim}))
-	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: trueClaim, ObjectNew: trueClaim.DeepCopy()}))
-
-	// other status fields changing alone is ignored
-	boundClaim := trueClaim.DeepCopy()
-	boundClaim.Status.BoundBucketName = "some-bucket"
-	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: trueClaim, ObjectNew: boundClaim}))
-
-	// non-BucketClaim objects are ignored
-	bucket := &cosiapi.Bucket{}
-	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: bucket, ObjectNew: trueClaim}))
-	assert.False(t, predicate.Update(event.UpdateEvent{ObjectOld: trueClaim, ObjectNew: bucket}))
-
-	// non-Update events are ignored
-	assert.False(t, predicate.Create(event.CreateEvent{Object: trueClaim}))
-	assert.False(t, predicate.Delete(event.DeleteEvent{Object: trueClaim}))
-	assert.False(t, predicate.Generic(event.GenericEvent{Object: trueClaim}))
-}
-
 func TestHasBucketAccessRefsRemovedWhileDeleting(t *testing.T) {
 	scheme := runtime.NewScheme()
 	err := cosiapi.AddToScheme(scheme)
@@ -268,11 +209,11 @@ func TestHasBucketAccessRefsRemovedWhileDeleting(t *testing.T) {
 	unmarked.DeletionTimestamp = &deletionTimestamp
 
 	marked := unmarked.DeepCopy()
-	marked.Annotations = map[string]string{cosiapi.HasBucketAccessReferencesAnnotation: ""}
+	marked.Annotations = map[string]string{internalapi.HasBucketAccessReferencesAnnotation: ""}
 
 	notDeleting := &cosiapi.BucketClaim{}
 	notDeletingMarked := notDeleting.DeepCopy()
-	notDeletingMarked.Annotations = map[string]string{cosiapi.HasBucketAccessReferencesAnnotation: ""}
+	notDeletingMarked.Annotations = map[string]string{internalapi.HasBucketAccessReferencesAnnotation: ""}
 
 	// reconcile if annotation removed
 	assert.True(t, predicate.Update(event.UpdateEvent{ObjectOld: marked, ObjectNew: unmarked}))

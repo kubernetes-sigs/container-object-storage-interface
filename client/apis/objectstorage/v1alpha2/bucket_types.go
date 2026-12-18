@@ -138,7 +138,7 @@ type BucketClaimReference struct {
 	UID types.UID `json:"uid,omitempty"`
 }
 
-// BucketStatus defines the observed state of Bucket.
+// Bucket defines the observed state of Bucket.
 // +kubebuilder:validation:XValidation:message="bucketID cannot be removed once set",rule="!has(oldSelf.bucketID) || has(self.bucketID)"
 // +kubebuilder:validation:XValidation:message="protocols cannot be removed once set",rule="!has(oldSelf.protocols) || has(self.protocols)"
 // +kubebuilder:validation:MinProperties=1
@@ -226,4 +226,12 @@ type BucketList struct {
 
 func init() {
 	SchemeBuilder.Register(&Bucket{}, &BucketList{})
+}
+
+// Ensure Bucket implements ObjectWithStatusConditions interface
+var _ ObjectWithStatusConditions = &Bucket{}
+
+// GetStatusConditions implements StatusConditionsGetter, returning the status Conditions.
+func (s *Bucket) GetStatusConditions() []metav1.Condition {
+	return s.Status.Conditions
 }

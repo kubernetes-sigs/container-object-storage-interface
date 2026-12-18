@@ -148,3 +148,11 @@ type BucketClaimList struct {
 func init() {
 	SchemeBuilder.Register(&BucketClaim{}, &BucketClaimList{})
 }
+
+// Ensure BucketClaim implements ObjectWithStatusConditions interface
+var _ ObjectWithStatusConditions = &BucketClaim{}
+
+// GetStatusConditions implements StatusConditionsGetter, returning the status Conditions.
+func (s *BucketClaim) GetStatusConditions() []metav1.Condition {
+	return s.Status.Conditions
+}

@@ -32,6 +32,7 @@ import (
 
 	cosiapi "sigs.k8s.io/container-object-storage-interface/client/apis/objectstorage/v1alpha2"
 	controller "sigs.k8s.io/container-object-storage-interface/controller/pkg/reconciler"
+	internalapi "sigs.k8s.io/container-object-storage-interface/internal/api"
 	cositest "sigs.k8s.io/container-object-storage-interface/internal/test"
 	controllertest "sigs.k8s.io/container-object-storage-interface/internal/test/controller"
 	sidecartest "sigs.k8s.io/container-object-storage-interface/internal/test/sidecar"
@@ -192,7 +193,7 @@ func TestBucketAccessReconcile(t *testing.T) {
 
 		access, rwClaim, roClaim := getAccessResources(bootstrapped)
 
-		assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
+		assert.Contains(t, access.GetFinalizers(), internalapi.ProtectionFinalizer)
 		status := access.Status
 		assert.Equal(t, "", status.AccountID)
 		assert.Equal(t,
@@ -245,8 +246,8 @@ func TestBucketAccessReconcile(t *testing.T) {
 		assert.NoError(t, err)
 		assert.True(t, initialized)
 
-		assert.Contains(t, rwClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
-		assert.Contains(t, roClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
+		assert.Contains(t, rwClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
+		assert.Contains(t, roClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
 
 		t.Run("reconcile again", func(t *testing.T) {
 			bootstrapped := bootstrapped.MustCopy() // copy prior test world state
@@ -271,8 +272,8 @@ func TestBucketAccessReconcile(t *testing.T) {
 		t.Run("subsequent deletion", func(t *testing.T) {
 			rwClaim, roClaim := testShouldDelete(t, bootstrapped)
 
-			assert.NotContains(t, rwClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
-			assert.NotContains(t, roClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
+			assert.NotContains(t, rwClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
+			assert.NotContains(t, roClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
 		})
 
 		t.Run("a new BucketAccess references a shared claim", func(t *testing.T) {
@@ -299,10 +300,10 @@ func TestBucketAccessReconcile(t *testing.T) {
 				rwClaim, roClaim := testShouldDelete(t, bootstrapped)
 
 				// new access still references this, so the annotation should be present
-				assert.Contains(t, rwClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
+				assert.Contains(t, rwClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
 
 				// no access references this, so the annotation should be absent
-				assert.NotContains(t, roClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
+				assert.NotContains(t, roClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
 			})
 		})
 	})
@@ -337,7 +338,7 @@ func TestBucketAccessReconcile(t *testing.T) {
 
 		access, rwClaim, roClaim := getAccessResources(bootstrapped)
 
-		assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
+		assert.Contains(t, access.GetFinalizers(), internalapi.ProtectionFinalizer)
 		status := access.Status
 		// waiting for prerequisites is not an error: Provisioned stays Unknown/Reconciling
 		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
@@ -369,13 +370,13 @@ func TestBucketAccessReconcile(t *testing.T) {
 		assert.NoError(t, err)
 		assert.False(t, initialized)
 
-		assert.Contains(t, rwClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
+		assert.Contains(t, rwClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
 		assert.Nil(t, roClaim) // does not exist
 
 		t.Run("subsequent deletion", func(t *testing.T) {
 			rwClaim, roClaim := testShouldDelete(t, bootstrapped)
 
-			assert.NotContains(t, rwClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
+			assert.NotContains(t, rwClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
 			assert.Nil(t, roClaim)
 		})
 	})
@@ -413,7 +414,7 @@ func TestBucketAccessReconcile(t *testing.T) {
 
 		access, rwClaim, roClaim := getAccessResources(bootstrapped)
 
-		assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
+		assert.Contains(t, access.GetFinalizers(), internalapi.ProtectionFinalizer)
 		status := access.Status
 		// waiting for prerequisites is not an error: Provisioned stays Unknown/Reconciling
 		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
@@ -445,14 +446,14 @@ func TestBucketAccessReconcile(t *testing.T) {
 		assert.NoError(t, err)
 		assert.False(t, initialized)
 
-		assert.Contains(t, rwClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
-		assert.Contains(t, roClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
+		assert.Contains(t, rwClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
+		assert.Contains(t, roClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
 
 		t.Run("subsequent deletion", func(t *testing.T) {
 			rwClaim, roClaim := testShouldDelete(t, bootstrapped)
 
-			assert.NotContains(t, rwClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
-			assert.NotContains(t, roClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
+			assert.NotContains(t, rwClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
+			assert.NotContains(t, roClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
 		})
 	})
 
@@ -493,7 +494,7 @@ func TestBucketAccessReconcile(t *testing.T) {
 
 		access, rwClaim, roClaim := getAccessResources(bootstrapped)
 
-		assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
+		assert.Contains(t, access.GetFinalizers(), internalapi.ProtectionFinalizer)
 		status := access.Status
 		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 			Type:    cosiapi.ProvisionedConditionType,
@@ -524,14 +525,14 @@ func TestBucketAccessReconcile(t *testing.T) {
 		assert.NoError(t, err)
 		assert.False(t, initialized)
 
-		assert.Contains(t, rwClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
-		assert.Contains(t, roClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
+		assert.Contains(t, rwClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
+		assert.Contains(t, roClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
 
 		t.Run("subsequent deletion", func(t *testing.T) {
 			rwClaim, roClaim := testShouldDelete(t, bootstrapped)
 
-			assert.NotContains(t, rwClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
-			assert.NotContains(t, roClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
+			assert.NotContains(t, rwClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
+			assert.NotContains(t, roClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
 		})
 	})
 
@@ -577,7 +578,7 @@ func TestBucketAccessReconcile(t *testing.T) {
 
 		access, rwClaim, gcsClaim := getAccessResources(bootstrapped)
 
-		assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
+		assert.Contains(t, access.GetFinalizers(), internalapi.ProtectionFinalizer)
 		status := access.Status
 		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 			Type:    cosiapi.ProvisionedConditionType,
@@ -608,14 +609,14 @@ func TestBucketAccessReconcile(t *testing.T) {
 		assert.NoError(t, err)
 		assert.False(t, initialized)
 
-		assert.Contains(t, rwClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
-		assert.Contains(t, gcsClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
+		assert.Contains(t, rwClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
+		assert.Contains(t, gcsClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
 
 		t.Run("subsequent deletion", func(t *testing.T) {
 			rwClaim, roClaim := testShouldDelete(t, bootstrapped)
 
-			assert.NotContains(t, rwClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
-			assert.NotContains(t, roClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
+			assert.NotContains(t, rwClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
+			assert.NotContains(t, roClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
 		})
 	})
 
@@ -638,7 +639,7 @@ func TestBucketAccessReconcile(t *testing.T) {
 
 		access, rwClaim, roClaim := getAccessResources(bootstrapped)
 
-		assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
+		assert.Contains(t, access.GetFinalizers(), internalapi.ProtectionFinalizer)
 		status := access.Status
 		// plain retryable error: Provisioned stays Unknown/Reconciling
 		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
@@ -670,14 +671,14 @@ func TestBucketAccessReconcile(t *testing.T) {
 		assert.NoError(t, err)
 		assert.False(t, initialized)
 
-		assert.Contains(t, rwClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
-		assert.Contains(t, roClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
+		assert.Contains(t, rwClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
+		assert.Contains(t, roClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
 
 		t.Run("subsequent deletion", func(t *testing.T) {
 			rwClaim, roClaim := testShouldDelete(t, bootstrapped)
 
-			assert.NotContains(t, rwClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
-			assert.NotContains(t, roClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
+			assert.NotContains(t, rwClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
+			assert.NotContains(t, roClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
 		})
 	})
 
@@ -703,7 +704,7 @@ func TestBucketAccessReconcile(t *testing.T) {
 
 		access, rwClaim, roClaim := getAccessResources(bootstrapped)
 
-		assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
+		assert.Contains(t, access.GetFinalizers(), internalapi.ProtectionFinalizer)
 		status := access.Status
 		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 			Type:    cosiapi.ProvisionedConditionType,
@@ -734,14 +735,14 @@ func TestBucketAccessReconcile(t *testing.T) {
 		assert.NoError(t, err)
 		assert.False(t, initialized)
 
-		assert.Contains(t, rwClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
-		assert.Contains(t, roClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
+		assert.Contains(t, rwClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
+		assert.Contains(t, roClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
 
 		t.Run("subsequent deletion", func(t *testing.T) {
 			rwClaim, roClaim := testShouldDelete(t, bootstrapped)
 
-			assert.NotContains(t, rwClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
-			assert.NotContains(t, roClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
+			assert.NotContains(t, rwClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
+			assert.NotContains(t, roClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
 		})
 	})
 
@@ -790,7 +791,7 @@ func TestBucketAccessReconcile(t *testing.T) {
 
 		access, rwClaim, roClaim = getAccessResources(bootstrapped)
 
-		assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
+		assert.Contains(t, access.GetFinalizers(), internalapi.ProtectionFinalizer)
 		status := access.Status
 		assert.Equal(t, "", status.AccountID)
 		assert.Equal(t,
@@ -838,14 +839,14 @@ func TestBucketAccessReconcile(t *testing.T) {
 		assert.NoError(t, err)
 		assert.True(t, initialized)
 
-		assert.Contains(t, rwClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
-		assert.NotContains(t, roClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation) // not referenced
+		assert.Contains(t, rwClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
+		assert.NotContains(t, roClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation) // not referenced
 
 		t.Run("subsequent deletion", func(t *testing.T) {
 			rwClaim, roClaim := testShouldDelete(t, bootstrapped)
 
-			assert.NotContains(t, rwClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
-			assert.NotContains(t, roClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
+			assert.NotContains(t, rwClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
+			assert.NotContains(t, roClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
 		})
 	})
 
@@ -877,7 +878,7 @@ func TestBucketAccessReconcile(t *testing.T) {
 
 		access, rwClaim, roClaim := getAccessResources(bootstrapped)
 
-		assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
+		assert.Contains(t, access.GetFinalizers(), internalapi.ProtectionFinalizer)
 		status := access.Status
 		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 			Type:    cosiapi.ProvisionedConditionType,
@@ -908,14 +909,14 @@ func TestBucketAccessReconcile(t *testing.T) {
 		assert.NoError(t, err)
 		assert.False(t, initialized)
 
-		assert.Contains(t, rwClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
-		assert.Contains(t, roClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
+		assert.Contains(t, rwClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
+		assert.Contains(t, roClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
 
 		t.Run("subsequent deletion", func(t *testing.T) {
 			rwClaim, roClaim := testShouldDelete(t, bootstrapped)
 
-			assert.NotContains(t, rwClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
-			assert.NotContains(t, roClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
+			assert.NotContains(t, rwClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
+			assert.NotContains(t, roClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
 		})
 	})
 
@@ -946,7 +947,7 @@ func TestBucketAccessReconcile(t *testing.T) {
 
 		access, rwClaim, roClaim := getAccessResources(bootstrapped)
 
-		assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
+		assert.Contains(t, access.GetFinalizers(), internalapi.ProtectionFinalizer)
 		status := access.Status
 		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 			Type:    cosiapi.ProvisionedConditionType,
@@ -977,14 +978,14 @@ func TestBucketAccessReconcile(t *testing.T) {
 		assert.NoError(t, err)
 		assert.False(t, initialized)
 
-		assert.NotContains(t, rwClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
-		assert.NotContains(t, roClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
+		assert.NotContains(t, rwClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
+		assert.NotContains(t, roClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
 
 		t.Run("subsequent deletion", func(t *testing.T) {
 			rwClaim, roClaim := testShouldDelete(t, bootstrapped)
 
-			assert.NotContains(t, rwClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
-			assert.NotContains(t, roClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
+			assert.NotContains(t, rwClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
+			assert.NotContains(t, roClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
 		})
 	})
 
@@ -1012,7 +1013,7 @@ func TestBucketAccessReconcile(t *testing.T) {
 
 		access, _, _ = getAccessResources(bootstrapped)
 
-		assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer)
+		assert.Contains(t, access.GetFinalizers(), internalapi.ProtectionFinalizer)
 		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 			Type:    cosiapi.ProvisionedConditionType,
 			Status:  metav1.ConditionFalse,
@@ -1079,7 +1080,7 @@ func TestBucketAccessReconcile(t *testing.T) {
 
 		access, rwClaim, _ := getAccessResources(bootstrapped)
 		require.NotNil(t, access)
-		assert.Contains(t, access.GetFinalizers(), cosiapi.ProtectionFinalizer) // deletion did not finish
+		assert.Contains(t, access.GetFinalizers(), internalapi.ProtectionFinalizer) // deletion did not finish
 		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 			Type:    cosiapi.ProvisionedConditionType,
 			Status:  metav1.ConditionFalse,
@@ -1098,7 +1099,7 @@ func TestBucketAccessReconcile(t *testing.T) {
 			Reason:  "Reconciling",
 			Message: "Reconciling",
 		}, access.Status.Conditions)
-		assert.Contains(t, rwClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation) // unmark failed
+		assert.Contains(t, rwClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation) // unmark failed
 	})
 
 	t.Run("Provisioned=True is not overwritten by a non-retryable error", func(t *testing.T) {
@@ -1107,7 +1108,7 @@ func TestBucketAccessReconcile(t *testing.T) {
 		// Controller must refuse to manage it, but that non-retryable error must
 		// not downgrade Provisioned=True: Provisioned is monotonic.
 		access := baseAccess.DeepCopy()
-		access.Annotations = map[string]string{cosiapi.ControllerManagementOverrideAnnotation: ""}
+		access.Annotations = map[string]string{internalapi.ControllerManagementOverrideAnnotation: ""}
 		access.Status.DriverName = s3DriverName
 		access.Status.AuthenticationType = cosiapi.BucketAccessAuthenticationTypeKey
 		access.Status.AccessedBuckets = []cosiapi.AccessedBucket{

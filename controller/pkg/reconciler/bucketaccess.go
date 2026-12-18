@@ -37,6 +37,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	cosiapi "sigs.k8s.io/container-object-storage-interface/client/apis/objectstorage/v1alpha2"
+	internalapi "sigs.k8s.io/container-object-storage-interface/internal/api"
 	"sigs.k8s.io/container-object-storage-interface/internal/bucketaccess"
 	"sigs.k8s.io/container-object-storage-interface/internal/conditions"
 	cosierr "sigs.k8s.io/container-object-storage-interface/internal/errors"
@@ -200,7 +201,7 @@ func (r *BucketAccessReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(
 			&cosiapi.BucketClaim{},
 			handler.EnqueueRequestsFromMapFunc(r.mapBucketClaimToWaitingBucketAccesses),
-			builder.WithPredicates(cosipredicate.BucketClaimReadinessStatusChanged(r.Scheme)),
+			builder.WithPredicates(cosipredicate.ReadinessStatusChanged[*cosiapi.BucketClaim](r.Scheme)),
 		).
 		Watches(
 			&cosiapi.BucketAccessClass{},
@@ -322,7 +323,7 @@ func (r *BucketAccessReconciler) reconcile(
 
 	logger.V(1).Info("initializing BucketAccess")
 
-	didAdd := ctrlutil.AddFinalizer(access, cosiapi.ProtectionFinalizer)
+	didAdd := ctrlutil.AddFinalizer(access, internalapi.ProtectionFinalizer)
 	if didAdd {
 		if err := r.Update(ctx, access); err != nil {
 			logger.Error(err, "failed to add protection finalizer")
@@ -459,7 +460,7 @@ func (r *BucketAccessReconciler) reconcileDelete(
 		return err
 	}
 
-	ctrlutil.RemoveFinalizer(access, cosiapi.ProtectionFinalizer)
+	ctrlutil.RemoveFinalizer(access, internalapi.ProtectionFinalizer)
 	if err := r.Update(ctx, access); err != nil {
 		logger.Error(err, "failed to remove finalizer")
 		return fmt.Errorf("failed to remove finalizer: %w", err)
@@ -543,14 +544,14 @@ func markAllBucketClaimsAsAccessed(
 		if claim.Annotations == nil {
 			claim.Annotations = map[string]string{}
 		}
-		if _, ok := claim.Annotations[cosiapi.HasBucketAccessReferencesAnnotation]; ok {
+		if _, ok := claim.Annotations[internalapi.HasBucketAccessReferencesAnnotation]; ok {
 			continue // already present
 		}
 		// Race condition: this will still attempt to apply the annotation even when the deletion
 		// timestamp is set. This may interrupt an in-progress BucketClaim deletion before the point
 		// of no return, preserving data, or it may be too late. The BucketClaim deletion logic must
 		// handle the unexpected appearance of this annotation at any point.
-		claim.Annotations[cosiapi.HasBucketAccessReferencesAnnotation] = ""
+		claim.Annotations[internalapi.HasBucketAccessReferencesAnnotation] = ""
 		if err := client.Update(ctx, claim); err != nil {
 			errs = append(errs, err)
 		}
@@ -583,7 +584,7 @@ func unmarkUnaccessedBucketClaims(
 		if claim.Annotations == nil {
 			continue // no annotations means not marked
 		}
-		if _, ok := claim.Annotations[cosiapi.HasBucketAccessReferencesAnnotation]; !ok {
+		if _, ok := claim.Annotations[internalapi.HasBucketAccessReferencesAnnotation]; !ok {
 			continue // not marked
 		}
 
@@ -592,7 +593,7 @@ func unmarkUnaccessedBucketClaims(
 		}
 
 		unmarked = append(unmarked, claim.Name)
-		delete(claim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
+		delete(claim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
 		if err := client.Update(ctx, claim); err != nil {
 			errs = append(errs, err)
 		}

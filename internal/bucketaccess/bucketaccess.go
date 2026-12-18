@@ -22,6 +22,7 @@ import (
 	"fmt"
 
 	cosiapi "sigs.k8s.io/container-object-storage-interface/client/apis/objectstorage/v1alpha2"
+	internalapi "sigs.k8s.io/container-object-storage-interface/internal/api"
 )
 
 // ManagedBySidecar returns true if a BucketAccess should be managed by the Sidecar.
@@ -45,7 +46,7 @@ func ManagedBySidecar(ba *cosiapi.BucketAccess) bool {
 	// Allow a future-compatible mechanism by which the Controller can override the normal
 	// BucketAccess management handoff logic in order to resolve a bug.
 	// Instances where this is utilized should be infrequent -- ideally, never used.
-	if _, ok := ba.Annotations[cosiapi.ControllerManagementOverrideAnnotation]; ok {
+	if _, ok := ba.Annotations[internalapi.ControllerManagementOverrideAnnotation]; ok {
 		return false
 	}
 
@@ -62,7 +63,7 @@ func ManagedBySidecar(ba *cosiapi.BucketAccess) bool {
 	// Sidecar must first clean up the backend bucket, then hand back final deletion to the
 	// Controller by setting an annotation.
 	if !ba.DeletionTimestamp.IsZero() {
-		_, ok := ba.Annotations[cosiapi.SidecarCleanupFinishedAnnotation]
+		_, ok := ba.Annotations[internalapi.SidecarCleanupFinishedAnnotation]
 		return !ok // ok means sidecar is done cleaning up
 	}
 

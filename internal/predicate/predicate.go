@@ -24,8 +24,6 @@ import (
 	"fmt"
 
 	"github.com/go-logr/logr"
-	"k8s.io/apimachinery/pkg/api/meta"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -34,7 +32,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	cosiapi "sigs.k8s.io/container-object-storage-interface/client/apis/objectstorage/v1alpha2"
+	internalapi "sigs.k8s.io/container-object-storage-interface/internal/api"
 	"sigs.k8s.io/container-object-storage-interface/internal/bucketaccess"
+	"sigs.k8s.io/container-object-storage-interface/internal/conditions"
 )
 
 // AnyCreate returns a predicate that enqueues a reconcile for any Create event.
@@ -104,8 +104,8 @@ func DeletionTimestampAdded() predicate.Funcs {
 func BucketClaimBeingDeletedAnnotationAdded() predicate.Funcs {
 	funcs := allFalseFuncs()
 	funcs.UpdateFunc = func(e event.UpdateEvent) bool {
-		_, oldHas := e.ObjectOld.GetAnnotations()[cosiapi.BucketClaimBeingDeletedAnnotation]
-		_, newHas := e.ObjectNew.GetAnnotations()[cosiapi.BucketClaimBeingDeletedAnnotation]
+		_, oldHas := e.ObjectOld.GetAnnotations()[internalapi.BucketClaimBeingDeletedAnnotation]
+		_, newHas := e.ObjectNew.GetAnnotations()[internalapi.BucketClaimBeingDeletedAnnotation]
 		return !oldHas && newHas
 	}
 	return funcs
@@ -127,8 +127,8 @@ func ProtectionFinalizerRemoved(s *runtime.Scheme) predicate.Funcs {
 			return false // don't care if protection finalizer is missing when obj is deleting
 		}
 
-		oldHas := ctrlutil.ContainsFinalizer(old, cosiapi.ProtectionFinalizer)
-		newHas := ctrlutil.ContainsFinalizer(new, cosiapi.ProtectionFinalizer)
+		oldHas := ctrlutil.ContainsFinalizer(old, internalapi.ProtectionFinalizer)
+		newHas := ctrlutil.ContainsFinalizer(new, internalapi.ProtectionFinalizer)
 		if oldHas && !newHas {
 			logger := ctrl.Log.WithName("predicate")
 			logger.Info("protection finalizer was removed from resource",
@@ -189,68 +189,31 @@ func handoffOccurred(logger logr.Logger, old, new *cosiapi.BucketAccess) bool {
 	return false
 }
 
-// BucketReadinessStatusChanged returns a predicate that enqueues a reconcile for Bucket Update events
-// if the provisioning status of a Bucket changes. A nil Provisioned condition is treated the same
-// as not True.
+// ReadinessStatusChanged returns a predicate that enqueues a reconcile for Update events if the
+// provisioning status of a COSI resource changes.
 //
 // The predicate does not enqueue requests for any Create/Delete/Generic events.
 // This ensures that other predicates can effectively filter out undesired non-Update events.
-func BucketReadinessStatusChanged(s *runtime.Scheme) predicate.Funcs {
+func ReadinessStatusChanged[T cosiapi.ObjectWithStatusConditions](s *runtime.Scheme) predicate.Funcs {
 	funcs := allFalseFuncs()
 	funcs.UpdateFunc = func(e event.UpdateEvent) bool {
 		logger := ctrl.Log.WithName("predicate")
 
-		oldBucket, ok := toTypedOrLogError[*cosiapi.Bucket](logger.WithValues("oldOrNew", "old"), s, e.ObjectOld)
+		oldObj, ok := toTypedOrLogError[T](logger.WithValues("oldOrNew", "old"), s, e.ObjectOld)
 		if !ok {
-			return false // not a Bucket, so don't manage it
+			return false // not the typed resource, so don't manage
 		}
-		newBucket, ok := toTypedOrLogError[*cosiapi.Bucket](logger.WithValues("oldOrNew", "new"), s, e.ObjectNew)
+		newObj, ok := toTypedOrLogError[T](logger.WithValues("oldOrNew", "new"), s, e.ObjectNew)
 		if !ok {
-			return false // not a Bucket, so don't manage it
+			return false // not the typed resource, so don't manage
 		}
 
-		return provisionedStatusChanged(oldBucket.Status.Conditions, newBucket.Status.Conditions)
+		oldStatus := conditions.GetStatusConditionStatus(oldObj.GetStatusConditions(), cosiapi.ProvisionedConditionType)
+		newStatus := conditions.GetStatusConditionStatus(newObj.GetStatusConditions(), cosiapi.ProvisionedConditionType)
+
+		return oldStatus != newStatus
 	}
 	return funcs
-}
-
-// BucketClaimReadinessStatusChanged returns a predicate that enqueues a reconcile for BucketClaim
-// Update events if the provisioning status of a BucketClaim changes. A nil Provisioned condition is
-// treated the same as not True.
-//
-// The predicate does not enqueue requests for any Create/Delete/Generic events.
-// This ensures that other predicates can effectively filter out undesired non-Update events.
-func BucketClaimReadinessStatusChanged(s *runtime.Scheme) predicate.Funcs {
-	funcs := allFalseFuncs()
-	funcs.UpdateFunc = func(e event.UpdateEvent) bool {
-		logger := ctrl.Log.WithName("predicate")
-
-		oldClaim, ok := toTypedOrLogError[*cosiapi.BucketClaim](logger.WithValues("oldOrNew", "old"), s, e.ObjectOld)
-		if !ok {
-			return false // not a BucketClaim, so don't manage it
-		}
-		newClaim, ok := toTypedOrLogError[*cosiapi.BucketClaim](logger.WithValues("oldOrNew", "new"), s, e.ObjectNew)
-		if !ok {
-			return false // not a BucketClaim, so don't manage it
-		}
-
-		return provisionedStatusChanged(oldClaim.Status.Conditions, newClaim.Status.Conditions)
-	}
-	return funcs
-}
-
-// provisionedStatusChanged returns true if the Provisioned condition's status differs between the
-// old and new condition lists. A missing condition is treated as Unknown.
-func provisionedStatusChanged(oldConds, newConds []metav1.Condition) bool {
-	oldStatus := metav1.ConditionUnknown
-	if oldProv := meta.FindStatusCondition(oldConds, cosiapi.ProvisionedConditionType); oldProv != nil {
-		oldStatus = oldProv.Status
-	}
-	newStatus := metav1.ConditionUnknown
-	if newProv := meta.FindStatusCondition(newConds, cosiapi.ProvisionedConditionType); newProv != nil {
-		newStatus = newProv.Status
-	}
-	return oldStatus != newStatus
 }
 
 // BucketAccessManagedBySidecar implements a predicate that enqueues a BucketAccess reconcile for
@@ -306,11 +269,11 @@ func HasBucketAccessRefsRemovedWhileDeleting(s *runtime.Scheme) predicate.Funcs 
 
 		oldHasMark := false
 		if oldClaim.Annotations != nil {
-			_, oldHasMark = oldClaim.Annotations[cosiapi.HasBucketAccessReferencesAnnotation]
+			_, oldHasMark = oldClaim.Annotations[internalapi.HasBucketAccessReferencesAnnotation]
 		}
 		newHasMark := false
 		if newClaim.Annotations != nil {
-			_, newHasMark = newClaim.Annotations[cosiapi.HasBucketAccessReferencesAnnotation]
+			_, newHasMark = newClaim.Annotations[internalapi.HasBucketAccessReferencesAnnotation]
 		}
 
 		if oldHasMark && !newHasMark {

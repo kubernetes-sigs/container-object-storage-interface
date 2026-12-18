@@ -307,3 +307,11 @@ type BucketAccessList struct {
 func init() {
 	SchemeBuilder.Register(&BucketAccess{}, &BucketAccessList{})
 }
+
+// Ensure BucketAccess implements ObjectWithStatusConditions interface
+var _ ObjectWithStatusConditions = &BucketAccess{}
+
+// GetStatusConditions implements StatusConditionsGetter, returning the status Conditions.
+func (s *BucketAccess) GetStatusConditions() []metav1.Condition {
+	return s.Status.Conditions
+}

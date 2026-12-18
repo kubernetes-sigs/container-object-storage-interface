@@ -39,6 +39,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	cosiapi "sigs.k8s.io/container-object-storage-interface/client/apis/objectstorage/v1alpha2"
+	internalapi "sigs.k8s.io/container-object-storage-interface/internal/api"
 	"sigs.k8s.io/container-object-storage-interface/internal/conditions"
 	cosierr "sigs.k8s.io/container-object-storage-interface/internal/errors"
 	cosipredicate "sigs.k8s.io/container-object-storage-interface/internal/predicate"
@@ -200,7 +201,7 @@ func (r *BucketReconciler) reconcile(ctx context.Context, logger logr.Logger, bu
 	}
 
 	// BucketClaim is deleting, but Bucket not marked for deletion
-	if _, claimDeleting := bucket.Annotations[cosiapi.BucketClaimBeingDeletedAnnotation]; claimDeleting {
+	if _, claimDeleting := bucket.Annotations[internalapi.BucketClaimBeingDeletedAnnotation]; claimDeleting {
 		logger.Info("not reconciling Bucket whose BucketClaim is being deleted")
 		return cosierr.NonRetryableResourcesInvalidError(fmt.Errorf("not reconciling Bucket whose BucketClaim is being deleted"))
 	}
@@ -232,7 +233,7 @@ func (r *BucketReconciler) reconcile(ctx context.Context, logger logr.Logger, bu
 		return cosierr.NonRetryableResourcesInvalidError(err)
 	}
 
-	didAdd := ctrlutil.AddFinalizer(bucket, cosiapi.ProtectionFinalizer)
+	didAdd := ctrlutil.AddFinalizer(bucket, internalapi.ProtectionFinalizer)
 	if didAdd {
 		if err := r.Update(ctx, bucket); err != nil {
 			logger.Error(err, "failed to add protection finalizer")
@@ -333,7 +334,7 @@ func (r *BucketReconciler) reconcileDelete(
 			fmt.Errorf("will not delete Bucket with non-delete deletion policy %q", bucket.Spec.DeletionPolicy))
 	}
 
-	_, claimDeleting := bucket.Annotations[cosiapi.BucketClaimBeingDeletedAnnotation]
+	_, claimDeleting := bucket.Annotations[internalapi.BucketClaimBeingDeletedAnnotation]
 	claimRef := bucket.Spec.BucketClaimRef
 	logger = logger.WithValues("bucketClaimBeingDeleted", claimDeleting, "bucketClaimRef", claimRef)
 	if !claimDeleting {
@@ -380,7 +381,7 @@ func (r *BucketReconciler) reconcileDelete(
 		logger.Info("not calling driver to delete bucket with no recorded bucketID")
 	}
 
-	ctrlutil.RemoveFinalizer(bucket, cosiapi.ProtectionFinalizer)
+	ctrlutil.RemoveFinalizer(bucket, internalapi.ProtectionFinalizer)
 	if err := r.Update(ctx, bucket); err != nil {
 		logger.Error(err, "failed to remove finalizer")
 		return fmt.Errorf("failed to remove finalizer: %w", err)

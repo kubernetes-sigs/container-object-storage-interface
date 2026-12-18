@@ -33,6 +33,7 @@ import (
 
 	cosiapi "sigs.k8s.io/container-object-storage-interface/client/apis/objectstorage/v1alpha2"
 	controller "sigs.k8s.io/container-object-storage-interface/controller/pkg/reconciler"
+	internalapi "sigs.k8s.io/container-object-storage-interface/internal/api"
 	cositest "sigs.k8s.io/container-object-storage-interface/internal/test"
 	sidecartest "sigs.k8s.io/container-object-storage-interface/internal/test/sidecar"
 	cosiproto "sigs.k8s.io/container-object-storage-interface/proto"
@@ -186,7 +187,7 @@ func dynamicInitializationTest(t *testing.T) (
 
 	claim, bucket, _ := getAllClaimResources(bootstrapped)
 
-	assert.Contains(t, claim.GetFinalizers(), cosiapi.ProtectionFinalizer)
+	assert.Contains(t, claim.GetFinalizers(), internalapi.ProtectionFinalizer)
 	status := claim.Status
 	assert.Equal(t, "bc-dynamicuid", status.BoundBucketName)
 	assert.Empty(t, status.Protocols)
@@ -211,7 +212,7 @@ func dynamicInitializationTest(t *testing.T) (
 
 	// intermediate bucket generation is already thoroughly tested elsewhere
 	// just test a couple basic fields to ensure it's integrated
-	assert.NotContains(t, bucket.GetFinalizers(), cosiapi.ProtectionFinalizer)
+	assert.NotContains(t, bucket.GetFinalizers(), internalapi.ProtectionFinalizer)
 	assert.Equal(t, baseBucketClass.Spec.DriverName, bucket.Spec.DriverName)
 	assert.Equal(t, baseDynamicClaim.Spec.Protocols, bucket.Spec.Protocols)
 	assert.Empty(t, bucket.Status)
@@ -245,7 +246,7 @@ func staticInitializationTest(
 
 	claim, dynamicBucket, staticBucket := getAllClaimResources(bootstrapped)
 
-	assert.Contains(t, claim.GetFinalizers(), cosiapi.ProtectionFinalizer)
+	assert.Contains(t, claim.GetFinalizers(), internalapi.ProtectionFinalizer)
 	assert.Equal(t, "static-bucket", claim.Status.BoundBucketName)
 	assert.Empty(t, claim.Status.Protocols)
 	cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
@@ -311,7 +312,7 @@ func deletionTestSuite(t *testing.T,
 		require.NoError(t, r.Get(ctx, cositest.NsName(initBucket), bucket))
 
 		require.NotNil(t, bucket)
-		assert.Contains(t, bucket.GetAnnotations(), cosiapi.BucketClaimBeingDeletedAnnotation)
+		assert.Contains(t, bucket.GetAnnotations(), internalapi.BucketClaimBeingDeletedAnnotation)
 		assert.Equal(t, initBucket.Spec, bucket.Spec)
 		assert.Equal(t, initBucket.Status, bucket.Status)
 	})
@@ -337,7 +338,7 @@ func deletionTestSuite(t *testing.T,
 		claim, bucket := getClaimAndBucket(bootstrapped)
 
 		// claim waiting for Bucket deletion
-		assert.Contains(t, claim.GetFinalizers(), cosiapi.ProtectionFinalizer)
+		assert.Contains(t, claim.GetFinalizers(), internalapi.ProtectionFinalizer)
 		assert.Equal(t, initClaim.Spec, claim.Spec)
 		assert.Equal(t, initClaim.Status.BoundBucketName, claim.Status.BoundBucketName)
 		assert.Equal(t, initClaim.Status.Protocols, claim.Status.Protocols)
@@ -367,8 +368,8 @@ func deletionTestSuite(t *testing.T,
 		}
 
 		require.NotNil(t, bucket)
-		assert.Contains(t, bucket.GetAnnotations(), cosiapi.BucketClaimBeingDeletedAnnotation)
-		assert.Contains(t, bucket.GetFinalizers(), cosiapi.ProtectionFinalizer)
+		assert.Contains(t, bucket.GetAnnotations(), internalapi.BucketClaimBeingDeletedAnnotation)
+		assert.Contains(t, bucket.GetFinalizers(), internalapi.ProtectionFinalizer)
 		assert.NotZero(t, bucket.GetDeletionTimestamp())
 		assert.Equal(t, initBucket.Spec, bucket.Spec)
 		assert.Equal(t, initBucket.Status, bucket.Status)
@@ -488,7 +489,7 @@ func TestBucketClaimReconcile(t *testing.T) {
 						Type:    cosiapi.ProvisionedConditionType,
 						Status:  metav1.ConditionTrue,
 						Reason:  cosiapi.SucceededConditionReason,
-						Message: "BucketClaim provisioning succeeded",
+						Message: "Bucket reports: Bucket provisioning succeeded",
 					}, claim.Status.Conditions)
 					cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 						Type:    cosiapi.ProvisionFailedConditionType,
@@ -742,7 +743,26 @@ func TestBucketClaimReconcile(t *testing.T) {
 					// claim should be unchanged since bucket is not ready
 					assert.Equal(t, initClaim.Finalizers, claim.Finalizers)
 					assert.Equal(t, initClaim.Spec, claim.Spec)
-					assert.Equal(t, initClaim.Status, claim.Status)
+					cositest.AssertStatusEqualIgnoringConditions(t, &claim.Status, &initClaim.Status)
+					// mirror bucket progress
+					cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+						Type:    cosiapi.ProvisionedConditionType,
+						Status:  metav1.ConditionFalse,
+						Reason:  cosiapi.ResourcesInvalidConditionReason,
+						Message: "Bucket reports: ",
+					}, claim.Status.Conditions)
+					cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+						Type:    cosiapi.ProvisionFailedConditionType,
+						Status:  metav1.ConditionUnknown,
+						Reason:  "Reconciling",
+						Message: "Bucket reports: Reconciling",
+					}, claim.Status.Conditions)
+					cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
+						Type:    cosiapi.ResourcesValidatedConditionType,
+						Status:  metav1.ConditionUnknown,
+						Reason:  "Reconciling",
+						Message: "Bucket reports: Reconciling",
+					}, claim.Status.Conditions)
 
 					assert.Equal(t, initBucket.Spec, bucket.Spec)
 					assert.Equal(t, initBucket.Status, bucket.Status)
@@ -766,7 +786,7 @@ func TestBucketClaimReconcile(t *testing.T) {
 
 					// Add the protection finalizer as the Sidecar would, so the Bucket lingers in
 					// a deleting state instead of disappearing immediately.
-					initBucket.Finalizers = append(initBucket.Finalizers, cosiapi.ProtectionFinalizer)
+					initBucket.Finalizers = append(initBucket.Finalizers, internalapi.ProtectionFinalizer)
 					require.NoError(t, r.Update(ctx, initBucket))
 					require.NoError(t, r.Delete(ctx, initBucket)) // delete Bucket before BucketClaim
 
@@ -795,7 +815,7 @@ func TestBucketClaimReconcile(t *testing.T) {
 					assert.Empty(t, res)
 
 					claim, _ := getClaimAndBucket(bootstrapped)
-					assert.Contains(t, claim.GetFinalizers(), cosiapi.ProtectionFinalizer)
+					assert.Contains(t, claim.GetFinalizers(), internalapi.ProtectionFinalizer)
 					assert.Equal(t, initClaim.Spec, claim.Spec)
 					assert.Equal(t, initClaim.Status.BoundBucketName, claim.Status.BoundBucketName) // still bound to missing bucket
 					assert.Equal(t, initClaim.Status.Protocols, claim.Status.Protocols)
@@ -865,7 +885,7 @@ func TestBucketClaimReconcile(t *testing.T) {
 						Type:    cosiapi.ProvisionedConditionType,
 						Status:  metav1.ConditionTrue, // MONOTONIC! Do not revert here
 						Reason:  cosiapi.SucceededConditionReason,
-						Message: "BucketClaim provisioning succeeded",
+						Message: "Bucket reports: Bucket provisioning succeeded",
 					}, claim.Status.Conditions)
 					cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 						Type:    cosiapi.ProvisionFailedConditionType,
@@ -904,7 +924,7 @@ func TestBucketClaimReconcile(t *testing.T) {
 
 			claim, _, _ := getAllClaimResources(bootstrapped)
 
-			assert.Contains(t, claim.GetFinalizers(), cosiapi.ProtectionFinalizer)
+			assert.Contains(t, claim.GetFinalizers(), internalapi.ProtectionFinalizer)
 			status := claim.Status
 			assert.Empty(t, status.BoundBucketName)
 			assert.Empty(t, status.Protocols)
@@ -976,7 +996,7 @@ func TestBucketClaimReconcile(t *testing.T) {
 						Type:    cosiapi.ProvisionedConditionType,
 						Status:  metav1.ConditionTrue,
 						Reason:  cosiapi.SucceededConditionReason,
-						Message: "BucketClaim provisioning succeeded",
+						Message: "Bucket reports: Bucket provisioning succeeded",
 					}, claim.Status.Conditions)
 				})
 			})
@@ -1001,7 +1021,7 @@ func TestBucketClaimReconcile(t *testing.T) {
 
 			claim, _, _ := getAllClaimResources(bootstrapped)
 
-			assert.Contains(t, claim.GetFinalizers(), cosiapi.ProtectionFinalizer)
+			assert.Contains(t, claim.GetFinalizers(), internalapi.ProtectionFinalizer)
 			assert.Equal(t, baseStaticClaim.Spec, claim.Spec)
 			assert.Empty(t, claim.Status.BoundBucketName)
 			assert.Empty(t, claim.Status.Protocols)
@@ -1062,14 +1082,15 @@ func TestBucketClaimReconcile(t *testing.T) {
 			claim, dynamicBucket, staticBucket := getAllClaimResources(bootstrapped)
 
 			require.NotNil(t, claim)
-			assert.Contains(t, claim.GetFinalizers(), cosiapi.ProtectionFinalizer)
+			assert.Contains(t, claim.GetFinalizers(), internalapi.ProtectionFinalizer)
+			t.Logf("claim status: %#v\n", claim.Status)
 			assert.Equal(t, "static-bucket", claim.Status.BoundBucketName)
 			assert.Equal(t, bucket.Status.Protocols, claim.Status.Protocols)
 			cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 				Type:    cosiapi.ProvisionedConditionType,
 				Status:  metav1.ConditionTrue,
 				Reason:  cosiapi.SucceededConditionReason,
-				Message: "BucketClaim provisioning succeeded",
+				Message: "Bucket reports: Bucket provisioning succeeded",
 			}, claim.Status.Conditions)
 			cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 				Type:    cosiapi.ProvisionFailedConditionType,
@@ -1147,7 +1168,7 @@ func TestBucketClaimReconcile(t *testing.T) {
 
 					claim, dynamicBucket, staticBucket := getAllClaimResources(bootstrapped)
 
-					assert.Contains(t, claim.GetFinalizers(), cosiapi.ProtectionFinalizer)
+					assert.Contains(t, claim.GetFinalizers(), internalapi.ProtectionFinalizer)
 					assert.Equal(t, baseStaticClaim.Spec, claim.Spec)
 					provCond := meta.FindStatusCondition(claim.Status.Conditions, cosiapi.ProvisionedConditionType)
 					require.NotNil(t, provCond)
@@ -1204,7 +1225,7 @@ func TestBucketClaimReconcile(t *testing.T) {
 			if initClaim.Annotations == nil {
 				initClaim.Annotations = map[string]string{}
 			}
-			initClaim.Annotations[cosiapi.HasBucketAccessReferencesAnnotation] = ""
+			initClaim.Annotations[internalapi.HasBucketAccessReferencesAnnotation] = ""
 			require.NoError(t, r.Update(ctx, initClaim))
 			require.NoError(t, r.Delete(ctx, initClaim))
 
@@ -1215,10 +1236,10 @@ func TestBucketClaimReconcile(t *testing.T) {
 			claim, bucket := getClaimAndBucket(bootstrapped)
 			require.NotNil(t, claim)
 			require.NotNil(t, bucket)
-			assert.Contains(t, claim.GetFinalizers(), cosiapi.ProtectionFinalizer)
-			assert.Contains(t, claim.GetAnnotations(), cosiapi.HasBucketAccessReferencesAnnotation)
+			assert.Contains(t, claim.GetFinalizers(), internalapi.ProtectionFinalizer)
+			assert.Contains(t, claim.GetAnnotations(), internalapi.HasBucketAccessReferencesAnnotation)
 			assert.Zero(t, bucket.GetDeletionTimestamp())
-			assert.NotContains(t, bucket.GetAnnotations(), cosiapi.BucketClaimBeingDeletedAnnotation)
+			assert.NotContains(t, bucket.GetAnnotations(), internalapi.BucketClaimBeingDeletedAnnotation)
 			// deletion is blocked, but the claim still reports that it is deleting
 			cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 				Type:    cosiapi.ProvisionedConditionType,
@@ -1255,7 +1276,7 @@ func TestBucketClaimReconcile(t *testing.T) {
 			require.NoError(t, r.Create(ctx, access))
 
 			if initClaim.Annotations != nil {
-				delete(initClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
+				delete(initClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
 			}
 			require.NoError(t, r.Update(ctx, initClaim))
 			require.NoError(t, r.Delete(ctx, initClaim))
@@ -1267,10 +1288,10 @@ func TestBucketClaimReconcile(t *testing.T) {
 			claim, bucket := getClaimAndBucket(bootstrapped)
 			require.NotNil(t, claim)
 			require.NotNil(t, bucket)
-			assert.Contains(t, claim.GetFinalizers(), cosiapi.ProtectionFinalizer)
-			assert.NotContains(t, claim.GetAnnotations(), cosiapi.HasBucketAccessReferencesAnnotation)
+			assert.Contains(t, claim.GetFinalizers(), internalapi.ProtectionFinalizer)
+			assert.NotContains(t, claim.GetAnnotations(), internalapi.HasBucketAccessReferencesAnnotation)
 			assert.Zero(t, bucket.GetDeletionTimestamp())
-			assert.NotContains(t, bucket.GetAnnotations(), cosiapi.BucketClaimBeingDeletedAnnotation)
+			assert.NotContains(t, bucket.GetAnnotations(), internalapi.BucketClaimBeingDeletedAnnotation)
 			// deletion is blocked, but the claim still reports that it is deleting
 			cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 				Type:    cosiapi.ProvisionedConditionType,
@@ -1307,7 +1328,7 @@ func TestBucketClaimReconcile(t *testing.T) {
 			require.NoError(t, r.Create(ctx, access))
 
 			if initClaim.Annotations != nil {
-				delete(initClaim.Annotations, cosiapi.HasBucketAccessReferencesAnnotation)
+				delete(initClaim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
 			}
 			require.NoError(t, r.Update(ctx, initClaim))
 			require.NoError(t, r.Delete(ctx, initClaim))
@@ -1326,7 +1347,7 @@ func TestBucketClaimReconcile(t *testing.T) {
 			// deletion continues
 			claim, bucket := getClaimAndBucket(bootstrapped)
 			require.NotNil(t, claim)
-			assert.Contains(t, claim.GetFinalizers(), cosiapi.ProtectionFinalizer)
+			assert.Contains(t, claim.GetFinalizers(), internalapi.ProtectionFinalizer)
 			cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 				Type:    cosiapi.ProvisionedConditionType,
 				Status:  metav1.ConditionFalse,
