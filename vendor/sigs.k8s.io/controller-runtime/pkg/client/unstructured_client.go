@@ -21,12 +21,12 @@ import (
 	"fmt"
 	"strings"
 
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/util/apply"
 )
 
 var _ Reader = &unstructuredClient{}
-var _ Writer = &unstructuredClient{}
 
 type unstructuredClient struct {
 	resources  *clientRestResources
@@ -42,7 +42,7 @@ func (uc *unstructuredClient) Create(ctx context.Context, obj Object, opts ...Cr
 
 	gvk := u.GetObjectKind().GroupVersionKind()
 
-	o, err := uc.resources.getObjMeta(obj)
+	o, err := uc.resources.getObjMeta(ctx, obj)
 	if err != nil {
 		return err
 	}
@@ -71,7 +71,7 @@ func (uc *unstructuredClient) Update(ctx context.Context, obj Object, opts ...Up
 
 	gvk := u.GetObjectKind().GroupVersionKind()
 
-	o, err := uc.resources.getObjMeta(obj)
+	o, err := uc.resources.getObjMeta(ctx, obj)
 	if err != nil {
 		return err
 	}
@@ -93,26 +93,23 @@ func (uc *unstructuredClient) Update(ctx context.Context, obj Object, opts ...Up
 }
 
 // Delete implements client.Client.
-func (uc *unstructuredClient) Delete(ctx context.Context, obj Object, opts ...DeleteOption) error {
-	if _, ok := obj.(runtime.Unstructured); !ok {
-		return fmt.Errorf("unstructured client did not understand object: %T", obj)
-	}
-
-	o, err := uc.resources.getObjMeta(obj)
+func (uc *unstructuredClient) Delete(ctx context.Context, obj Object, opts ...DeleteOption) (*unstructured.Unstructured, error) {
+	o, err := uc.resources.getObjMeta(ctx, obj)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	deleteOpts := DeleteOptions{}
 	deleteOpts.ApplyOptions(opts)
 
-	return o.Delete().
+	response := &unstructured.Unstructured{}
+	return response, o.Delete().
 		NamespaceIfScoped(o.namespace, o.isNamespaced()).
 		Resource(o.resource()).
 		Name(o.name).
 		Body(deleteOpts.AsDeleteOptions()).
 		Do(ctx).
-		Error()
+		Into(response)
 }
 
 // DeleteAllOf implements client.Client.
@@ -121,7 +118,7 @@ func (uc *unstructuredClient) DeleteAllOf(ctx context.Context, obj Object, opts 
 		return fmt.Errorf("unstructured client did not understand object: %T", obj)
 	}
 
-	o, err := uc.resources.getObjMeta(obj)
+	o, err := uc.resources.getObjMeta(ctx, obj)
 	if err != nil {
 		return err
 	}
@@ -144,7 +141,7 @@ func (uc *unstructuredClient) Patch(ctx context.Context, obj Object, patch Patch
 		return fmt.Errorf("unstructured client did not understand object: %T", obj)
 	}
 
-	o, err := uc.resources.getObjMeta(obj)
+	o, err := uc.resources.getObjMeta(ctx, obj)
 	if err != nil {
 		return err
 	}
@@ -172,7 +169,7 @@ func (uc *unstructuredClient) Apply(ctx context.Context, obj runtime.ApplyConfig
 	if !ok {
 		return fmt.Errorf("bug: unstructured client got an applyconfiguration that was not %T but %T", &unstructuredApplyConfiguration{}, obj)
 	}
-	o, err := uc.resources.getObjMeta(unstructuredApplyConfig.Unstructured)
+	o, err := uc.resources.getObjMeta(ctx, unstructuredApplyConfig.Unstructured)
 	if err != nil {
 		return err
 	}
@@ -205,7 +202,7 @@ func (uc *unstructuredClient) Get(ctx context.Context, key ObjectKey, obj Object
 	getOpts := GetOptions{}
 	getOpts.ApplyOptions(opts)
 
-	r, err := uc.resources.getResource(obj)
+	r, err := uc.resources.getResource(ctx, obj)
 	if err != nil {
 		return err
 	}
@@ -233,7 +230,7 @@ func (uc *unstructuredClient) List(ctx context.Context, obj ObjectList, opts ...
 	gvk := u.GetObjectKind().GroupVersionKind()
 	gvk.Kind = strings.TrimSuffix(gvk.Kind, "List")
 
-	r, err := uc.resources.getResource(obj)
+	r, err := uc.resources.getResource(ctx, obj)
 	if err != nil {
 		return err
 	}
@@ -262,7 +259,7 @@ func (uc *unstructuredClient) GetSubResource(ctx context.Context, obj, subResour
 		subResourceObj.SetName(obj.GetName())
 	}
 
-	o, err := uc.resources.getObjMeta(obj)
+	o, err := uc.resources.getObjMeta(ctx, obj)
 	if err != nil {
 		return err
 	}
@@ -293,7 +290,7 @@ func (uc *unstructuredClient) CreateSubResource(ctx context.Context, obj, subRes
 		subResourceObj.SetName(obj.GetName())
 	}
 
-	o, err := uc.resources.getObjMeta(obj)
+	o, err := uc.resources.getObjMeta(ctx, obj)
 	if err != nil {
 		return err
 	}
@@ -317,7 +314,7 @@ func (uc *unstructuredClient) UpdateSubResource(ctx context.Context, obj Object,
 		return fmt.Errorf("unstructured client did not understand object: %T", obj)
 	}
 
-	o, err := uc.resources.getObjMeta(obj)
+	o, err := uc.resources.getObjMeta(ctx, obj)
 	if err != nil {
 		return err
 	}
@@ -355,7 +352,7 @@ func (uc *unstructuredClient) PatchSubResource(ctx context.Context, obj Object, 
 
 	gvk := u.GetObjectKind().GroupVersionKind()
 
-	o, err := uc.resources.getObjMeta(obj)
+	o, err := uc.resources.getObjMeta(ctx, obj)
 	if err != nil {
 		return err
 	}
@@ -392,7 +389,7 @@ func (uc *unstructuredClient) ApplySubResource(ctx context.Context, obj runtime.
 	if !ok {
 		return fmt.Errorf("bug: unstructured client got an applyconfiguration that was not %T but %T", &unstructuredApplyConfiguration{}, obj)
 	}
-	o, err := uc.resources.getObjMeta(unstructuredApplyConfig.Unstructured)
+	o, err := uc.resources.getObjMeta(ctx, unstructuredApplyConfig.Unstructured)
 	if err != nil {
 		return err
 	}
