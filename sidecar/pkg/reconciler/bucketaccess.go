@@ -31,7 +31,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -40,6 +39,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	cosiapi "sigs.k8s.io/container-object-storage-interface/client/apis/objectstorage/v1alpha2"
+	internalapi "sigs.k8s.io/container-object-storage-interface/internal/api"
 	"sigs.k8s.io/container-object-storage-interface/internal/bucketaccess"
 	"sigs.k8s.io/container-object-storage-interface/internal/conditions"
 	cosierr "sigs.k8s.io/container-object-storage-interface/internal/errors"
@@ -122,9 +122,6 @@ func (r *BucketAccessReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		// TODO: update ProvisionFailed condition here when reason is DriverError
 
 		if conditions.SetStatusConditions(&access.Status.Conditions, conds...) {
-			if access.Status.ReadyToUse == nil {
-				access.Status.ReadyToUse = ptr.To(false)
-			}
 			if updErr := r.Status().Update(ctx, access); updErr != nil {
 				logger.Error(err, "failed to update BucketAccess conditions after non-retryable driver error", "updateError", updErr)
 				return reconcile.Result{}, err // reconcile needs to run again to ensure status is eventually updated
@@ -179,9 +176,6 @@ func (r *BucketAccessReconciler) reconcile(
 	// ensures that any status conditions added to COSI in the future will be added regardless of
 	// whether sidecar or controller is the reconcile owner.
 	if updated := conditions.SetReconciling(&access.Status.Conditions); updated {
-		if access.Status.ReadyToUse == nil {
-			access.Status.ReadyToUse = ptr.To(false)
-		}
 		if err := r.Status().Update(ctx, access); err != nil {
 			logger.Error(err, "failed to update reconciling status conditions")
 			return err
@@ -208,7 +202,7 @@ func (r *BucketAccessReconciler) reconcile(
 
 	logger.V(1).Info("reconciling BucketAccess")
 
-	didAdd := ctrlutil.AddFinalizer(access, cosiapi.ProtectionFinalizer)
+	didAdd := ctrlutil.AddFinalizer(access, internalapi.ProtectionFinalizer)
 	if didAdd {
 		if err := r.Update(ctx, access); err != nil {
 			logger.Error(err, "failed to add protection finalizer")
@@ -410,13 +404,12 @@ func getAccountIdIfSet(access *cosiapi.BucketAccess) (string, error) {
 	return access.Status.AccountID, nil
 }
 
-// recordAccountId persists the account ID to status.accountID. This runs before any backend access
-// exists, so readyToUse is hard coded to false.
+// recordAccountId persists the account ID to status.accountID. This runs before any backend
+// access exists.
 func (r *BucketAccessReconciler) recordAccountId(
 	ctx context.Context, logger logr.Logger, access *cosiapi.BucketAccess, accountID string,
 ) error {
 	access.Status.AccountID = accountID
-	access.Status.ReadyToUse = ptr.To(false)
 
 	if err := r.Status().Update(ctx, access); err != nil {
 		logger.Error(err, "failed to update BucketAccess status with the account ID")
@@ -455,7 +448,7 @@ func (r *BucketAccessReconciler) reconcileDelete(
 	if access.Annotations == nil {
 		access.Annotations = make(map[string]string)
 	}
-	access.Annotations[cosiapi.SidecarCleanupFinishedAnnotation] = "" // handoff/hand-back annotation
+	access.Annotations[internalapi.SidecarCleanupFinishedAnnotation] = "" // handoff/hand-back annotation
 	if err := r.Update(ctx, access); err != nil {
 		logger.Error(err, "failed to update BucketAccess after successful access revocation")
 		return fmt.Errorf("failed to update BucketAccess after successful access revocation: %w", err)
@@ -861,7 +854,7 @@ func (r *BucketAccessReconciler) getAndValidateAllAccessedBuckets(
 func (r *BucketAccessReconciler) validateBucketIsReadyForAccess(b *cosiapi.Bucket, expectedBucketID string) error {
 	errs := []error{}
 
-	if _, ok := b.Annotations[cosiapi.BucketClaimBeingDeletedAnnotation]; ok {
+	if _, ok := b.Annotations[internalapi.BucketClaimBeingDeletedAnnotation]; ok {
 		//nolint:staticcheck // ST1005: okay to capitalize resource kind
 		errs = append(errs, fmt.Errorf("BucketClaim for Bucket %q is deleting", b.Name))
 	}
@@ -1008,7 +1001,7 @@ func (r *BucketAccessReconciler) updateExistingAccessSecretMetadata(
 // Set required metadata on a BucketAccess's access Secret.
 // Importantly (but not exclusively), ensure the protection finalizer is present.
 func setAccessSecretRequiredMetadata(secret *corev1.Secret) {
-	ctrlutil.AddFinalizer(secret, cosiapi.ProtectionFinalizer)
+	ctrlutil.AddFinalizer(secret, internalapi.ProtectionFinalizer)
 
 	// TODO: Consider using Secret type to help hint about COSI usage and the object protocol type?
 	secret.Type = corev1.SecretTypeOpaque
@@ -1045,7 +1038,7 @@ func (r *BucketAccessReconciler) deleteOwnedAccessSecrets(
 			continue
 		}
 
-		ctrlutil.RemoveFinalizer(secret, cosiapi.ProtectionFinalizer)
+		ctrlutil.RemoveFinalizer(secret, internalapi.ProtectionFinalizer)
 		if err := r.Update(ctx, secret); err != nil {
 			errs = append(errs, fmt.Errorf("failed to remove protection finalizer from access Secret: %w", err))
 			continue

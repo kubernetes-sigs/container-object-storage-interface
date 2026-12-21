@@ -31,7 +31,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -40,6 +39,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	cosiapi "sigs.k8s.io/container-object-storage-interface/client/apis/objectstorage/v1alpha2"
+	internalapi "sigs.k8s.io/container-object-storage-interface/internal/api"
 	"sigs.k8s.io/container-object-storage-interface/internal/conditions"
 	cosierr "sigs.k8s.io/container-object-storage-interface/internal/errors"
 	cosipredicate "sigs.k8s.io/container-object-storage-interface/internal/predicate"
@@ -143,9 +143,6 @@ func (r *BucketReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		// TODO: update ProvisionFailed condition here when reason is DriverError
 
 		if conditions.SetStatusConditions(&bucket.Status.Conditions, conds...) {
-			if bucket.Status.ReadyToUse == nil {
-				bucket.Status.ReadyToUse = ptr.To(false)
-			}
 			if updErr := r.Status().Update(ctx, bucket); updErr != nil {
 				logger.Error(err, "failed to update Bucket conditions after non-retryable driver error", "updateError", updErr)
 				return reconcile.Result{}, err // reconcile needs to run again to ensure status is eventually updated
@@ -192,9 +189,6 @@ func (r *BucketReconciler) reconcile(ctx context.Context, logger logr.Logger, bu
 	}
 
 	if updated := conditions.SetReconciling(&bucket.Status.Conditions); updated {
-		if bucket.Status.ReadyToUse == nil {
-			bucket.Status.ReadyToUse = ptr.To(false)
-		}
 		if err := r.Status().Update(ctx, bucket); err != nil {
 			logger.Error(err, "failed to update reconciling status conditions")
 			return err
@@ -207,7 +201,7 @@ func (r *BucketReconciler) reconcile(ctx context.Context, logger logr.Logger, bu
 	}
 
 	// BucketClaim is deleting, but Bucket not marked for deletion
-	if _, claimDeleting := bucket.Annotations[cosiapi.BucketClaimBeingDeletedAnnotation]; claimDeleting {
+	if _, claimDeleting := bucket.Annotations[internalapi.BucketClaimBeingDeletedAnnotation]; claimDeleting {
 		logger.Info("not reconciling Bucket whose BucketClaim is being deleted")
 		return cosierr.NonRetryableResourcesInvalidError(fmt.Errorf("not reconciling Bucket whose BucketClaim is being deleted"))
 	}
@@ -239,7 +233,7 @@ func (r *BucketReconciler) reconcile(ctx context.Context, logger logr.Logger, bu
 		return cosierr.NonRetryableResourcesInvalidError(err)
 	}
 
-	didAdd := ctrlutil.AddFinalizer(bucket, cosiapi.ProtectionFinalizer)
+	didAdd := ctrlutil.AddFinalizer(bucket, internalapi.ProtectionFinalizer)
 	if didAdd {
 		if err := r.Update(ctx, bucket); err != nil {
 			logger.Error(err, "failed to add protection finalizer")
@@ -321,7 +315,6 @@ func (r *BucketReconciler) reconcile(ctx context.Context, logger logr.Logger, bu
 		Reason:  cosiapi.SucceededConditionReason,
 		Message: "Bucket provisioning succeeded",
 	}
-	bucket.Status.ReadyToUse = ptr.To(true) // TODO: remove when the BucketClaim controller no longer relies on this
 	conditions.SetStatusConditions(&bucket.Status.Conditions, provisionedCond)
 	if err := r.Status().Update(ctx, bucket); err != nil {
 		logger.Error(err, "failed to update Bucket status after successful bucket provisioning")
@@ -341,7 +334,7 @@ func (r *BucketReconciler) reconcileDelete(
 			fmt.Errorf("will not delete Bucket with non-delete deletion policy %q", bucket.Spec.DeletionPolicy))
 	}
 
-	_, claimDeleting := bucket.Annotations[cosiapi.BucketClaimBeingDeletedAnnotation]
+	_, claimDeleting := bucket.Annotations[internalapi.BucketClaimBeingDeletedAnnotation]
 	claimRef := bucket.Spec.BucketClaimRef
 	logger = logger.WithValues("bucketClaimBeingDeleted", claimDeleting, "bucketClaimRef", claimRef)
 	if !claimDeleting {
@@ -388,7 +381,7 @@ func (r *BucketReconciler) reconcileDelete(
 		logger.Info("not calling driver to delete bucket with no recorded bucketID")
 	}
 
-	ctrlutil.RemoveFinalizer(bucket, cosiapi.ProtectionFinalizer)
+	ctrlutil.RemoveFinalizer(bucket, internalapi.ProtectionFinalizer)
 	if err := r.Update(ctx, bucket); err != nil {
 		logger.Error(err, "failed to remove finalizer")
 		return fmt.Errorf("failed to remove finalizer: %w", err)
@@ -417,12 +410,11 @@ func getBucketIdIfSet(bucket *cosiapi.Bucket) (string, error) {
 }
 
 // recordBucketId persists the bucket ID to status.bucketID. This runs before any backend bucket
-// exists, so readyToUse is hard coded to false.
+// exists.
 func (r *BucketReconciler) recordBucketId(
 	ctx context.Context, logger logr.Logger, bucket *cosiapi.Bucket, bucketID string,
 ) error {
 	bucket.Status.BucketID = bucketID
-	bucket.Status.ReadyToUse = ptr.To(false)
 
 	if err := r.Status().Update(ctx, bucket); err != nil {
 		logger.Error(err, "failed to update Bucket status with the bucket ID")

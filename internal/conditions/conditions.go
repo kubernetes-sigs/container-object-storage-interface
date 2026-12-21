@@ -45,7 +45,8 @@ func setStatusCondition(conditions *[]metav1.Condition, newCondition metav1.Cond
 			"originalLength", len(newCondition.Message),
 			"originalMessage", newCondition.Message,
 		)
-		newCondition.Message = newCondition.Message[:32767]
+		runes := []rune(newCondition.Message) // don't split multi-byte chars
+		newCondition.Message = string(runes[:32767])
 	}
 
 	return meta.SetStatusCondition(conditions, newCondition)
@@ -72,10 +73,12 @@ func SetStatusConditions(conditions *[]metav1.Condition, newConditions ...metav1
 	anyChanged := false
 
 	for _, newCondition := range newConditions {
-		if newCondition.Type == cosiapi.ProvisionedConditionType {
+		// Provisioned==True should always be applied, even over a prior True value
+		if newCondition.Type == cosiapi.ProvisionedConditionType && newCondition.Status != metav1.ConditionTrue {
+			// If new Provisioned condition is NOT True, check existing condition to preserve monotonicity.
 			existingProvisionedCond := meta.FindStatusCondition(*conditions, cosiapi.ProvisionedConditionType)
 			if existingProvisionedCond != nil && existingProvisionedCond.Status == metav1.ConditionTrue {
-				continue // DO NOT OVERWRITE Provisioned=True
+				continue // DO NOT OVERWRITE Provisioned=True unless new is also True
 			}
 		}
 
@@ -129,4 +132,16 @@ func SetReconciling(conditions *[]metav1.Condition) bool {
 	}
 
 	return anyChanged
+}
+
+// GetStatusConditionStatus returns the status of the condition with the given type, with default
+// ConditionUnknown. Avoids nil checks of meta.FindStatusCondition().
+// Use this only for COSI conditions that are expected to be present.
+func GetStatusConditionStatus(conditions []metav1.Condition, conditionType string) metav1.ConditionStatus {
+	cond := meta.FindStatusCondition(conditions, conditionType)
+	if cond == nil {
+		return metav1.ConditionUnknown
+	}
+
+	return cond.Status
 }

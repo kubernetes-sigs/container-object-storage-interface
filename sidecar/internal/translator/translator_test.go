@@ -362,6 +362,7 @@ func TestTranslateCredentials(t *testing.T) {
 			},
 			ValidationConfig{cosiapi.ObjectProtocolS3, cosiapi.BucketAccessAuthenticationTypeKey},
 			map[string]string{
+				string(cosiapi.BucketInfoVar_Protocol):           "S3",
 				string(cosiapi.CredentialVar_S3_AccessKeyId):     "accesskey",
 				string(cosiapi.CredentialVar_S3_AccessSecretKey): "secretkey",
 			},
@@ -372,11 +373,14 @@ func TestTranslateCredentials(t *testing.T) {
 				Azure: &cosiproto.AzureCredentialInfo{
 					AccessToken: "token",
 				},
+				CertificateAuthority: "someArbitraryCaString==",
 			},
 			ValidationConfig{cosiapi.ObjectProtocolAzure, cosiapi.BucketAccessAuthenticationTypeKey},
 			map[string]string{
+				string(cosiapi.BucketInfoVar_Protocol):              "Azure",
 				string(cosiapi.CredentialVar_Azure_AccessToken):     "token",
 				string(cosiapi.CredentialVar_Azure_ExpiryTimestamp): "",
+				string(cosiapi.CredentialVar_CertificateAuthority):  "someArbitraryCaString==",
 			},
 			"",
 		},
@@ -389,6 +393,7 @@ func TestTranslateCredentials(t *testing.T) {
 			},
 			ValidationConfig{cosiapi.ObjectProtocolGcs, cosiapi.BucketAccessAuthenticationTypeKey},
 			map[string]string{
+				string(cosiapi.BucketInfoVar_Protocol):           "GCS",
 				string(cosiapi.CredentialVar_GCS_AccessId):       "accessId",
 				string(cosiapi.CredentialVar_GCS_AccessSecret):   "accessSecret",
 				string(cosiapi.CredentialVar_GCS_PrivateKeyName): "",

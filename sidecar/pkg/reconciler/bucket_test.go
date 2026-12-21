@@ -33,7 +33,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -41,6 +40,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	cosiapi "sigs.k8s.io/container-object-storage-interface/client/apis/objectstorage/v1alpha2"
+	internalapi "sigs.k8s.io/container-object-storage-interface/internal/api"
 	cosierr "sigs.k8s.io/container-object-storage-interface/internal/errors"
 	cositest "sigs.k8s.io/container-object-storage-interface/internal/test"
 	controllertest "sigs.k8s.io/container-object-storage-interface/internal/test/controller"
@@ -283,7 +283,7 @@ func bucketDeletionTestSuite(t *testing.T,
 			if initBucket.Annotations == nil {
 				initBucket.Annotations = map[string]string{}
 			}
-			initBucket.Annotations[cosiapi.BucketClaimBeingDeletedAnnotation] = ""
+			initBucket.Annotations[internalapi.BucketClaimBeingDeletedAnnotation] = ""
 			require.NoError(t, r.Update(ctx, initBucket))
 			require.NoError(t, r.Delete(ctx, initBucket))
 
@@ -298,7 +298,7 @@ func bucketDeletionTestSuite(t *testing.T,
 			bucket := helper.GetBucket(bootstrapped)
 			require.NotNil(t, bucket)
 			assert.Equal(t, initBucket.Annotations, bucket.Annotations)
-			assert.Contains(t, bucket.GetFinalizers(), cosiapi.ProtectionFinalizer) // finalizer should not be removed
+			assert.Contains(t, bucket.GetFinalizers(), internalapi.ProtectionFinalizer) // finalizer should not be removed
 			assert.Equal(t, initBucket.Spec, bucket.Spec)
 
 			// provisioned condition should not change
@@ -323,7 +323,6 @@ func bucketDeletionTestSuite(t *testing.T,
 			assert.Equal(t, initBucket.Status.BucketID, bucket.Status.BucketID)
 			assert.Equal(t, initBucket.Status.Protocols, bucket.Status.Protocols)
 			assert.Equal(t, initBucket.Status.BucketInfo, bucket.Status.BucketInfo)
-			assert.Equal(t, initBucket.Status.ReadyToUse, bucket.Status.ReadyToUse)
 		})
 
 		t.Run("delete without claim deleting annotation", func(t *testing.T) {
@@ -348,7 +347,7 @@ func bucketDeletionTestSuite(t *testing.T,
 			bucket := helper.GetBucket(bootstrapped)
 			require.NotNil(t, bucket)
 			assert.Empty(t, bucket.Annotations)
-			assert.Contains(t, bucket.GetFinalizers(), cosiapi.ProtectionFinalizer) // finalizer should not be removed
+			assert.Contains(t, bucket.GetFinalizers(), internalapi.ProtectionFinalizer) // finalizer should not be removed
 			assert.Equal(t, initBucket.Spec, bucket.Spec)
 
 			// provisioned condition should not change
@@ -383,7 +382,7 @@ func bucketDeletionTestSuite(t *testing.T,
 			if initBucket.Annotations == nil {
 				initBucket.Annotations = map[string]string{}
 			}
-			initBucket.Annotations[cosiapi.BucketClaimBeingDeletedAnnotation] = ""
+			initBucket.Annotations[internalapi.BucketClaimBeingDeletedAnnotation] = ""
 			require.NoError(t, r.Update(ctx, initBucket))
 
 			res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: cositest.NsName(initBucket)})
@@ -396,7 +395,7 @@ func bucketDeletionTestSuite(t *testing.T,
 			bucket := helper.GetBucket(bootstrapped)
 			require.NotNil(t, bucket)
 			assert.Equal(t, initBucket.Annotations, bucket.Annotations)
-			assert.Contains(t, bucket.GetFinalizers(), cosiapi.ProtectionFinalizer) // finalizer should not be removed
+			assert.Contains(t, bucket.GetFinalizers(), internalapi.ProtectionFinalizer) // finalizer should not be removed
 			assert.Equal(t, initBucket.Spec, bucket.Spec)
 			assert.Equal(t, initBucket.Status.BucketID, bucket.Status.BucketID)
 			assert.Equal(t, initBucket.Status.Protocols, bucket.Status.Protocols)
@@ -442,7 +441,7 @@ func bucketDeletionTestSuite(t *testing.T,
 			if initBucket.Annotations == nil {
 				initBucket.Annotations = map[string]string{}
 			}
-			initBucket.Annotations[cosiapi.BucketClaimBeingDeletedAnnotation] = ""
+			initBucket.Annotations[internalapi.BucketClaimBeingDeletedAnnotation] = ""
 			require.NoError(t, r.Update(ctx, initBucket))
 			require.NoError(t, r.Delete(ctx, initBucket))
 
@@ -488,7 +487,7 @@ func bucketDeletionTestSuite(t *testing.T,
 			bucket := helper.GetBucket(bootstrapped)
 			require.NotNil(t, bucket)
 			assert.Empty(t, bucket.Annotations)
-			assert.Contains(t, bucket.GetFinalizers(), cosiapi.ProtectionFinalizer) // finalizer should not be removed
+			assert.Contains(t, bucket.GetFinalizers(), internalapi.ProtectionFinalizer) // finalizer should not be removed
 			assert.Equal(t, initBucket.Spec, bucket.Spec)
 
 			// provisioned condition should not change
@@ -523,7 +522,7 @@ func bucketDeletionTestSuite(t *testing.T,
 			if initBucket.Annotations == nil {
 				initBucket.Annotations = map[string]string{}
 			}
-			initBucket.Annotations[cosiapi.BucketClaimBeingDeletedAnnotation] = ""
+			initBucket.Annotations[internalapi.BucketClaimBeingDeletedAnnotation] = ""
 			require.NoError(t, r.Update(ctx, initBucket))
 
 			res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: cositest.NsName(initBucket)})
@@ -536,7 +535,7 @@ func bucketDeletionTestSuite(t *testing.T,
 			bucket := helper.GetBucket(bootstrapped)
 			require.NotNil(t, bucket)
 			assert.Equal(t, initBucket.Annotations, bucket.Annotations)
-			assert.Contains(t, bucket.GetFinalizers(), cosiapi.ProtectionFinalizer) // finalizer should not be removed
+			assert.Contains(t, bucket.GetFinalizers(), internalapi.ProtectionFinalizer) // finalizer should not be removed
 			assert.Equal(t, initBucket.Spec, bucket.Spec)
 
 			// provisioned condition should not change
@@ -646,7 +645,7 @@ func bucketSuccessfulProvisionTestSuite(t *testing.T, initBucket *cosiapi.Bucket
 	bucket := helper.GetBucket(bootstrapped)
 	require.NotNil(t, bucket)
 
-	assert.Contains(t, bucket.GetFinalizers(), cosiapi.ProtectionFinalizer)
+	assert.Contains(t, bucket.GetFinalizers(), internalapi.ProtectionFinalizer)
 	assert.Equal(t, initBucket.Spec, bucket.Spec) // spec should not change
 	assert.Equal(t, helper.ExpectBucketId(), bucket.Status.BucketID)
 	assert.Equal(t,
@@ -730,7 +729,7 @@ func bucketSuccessfulProvisionTestSuite(t *testing.T, initBucket *cosiapi.Bucket
 		helper.ValidateGenerateIdRequest(t, generateBucketIdReq, false)
 		helper.ValidateDriverRequest(t, createBucketReq, getBucketReq, []string{helper.ExpectBucketId()})
 
-		// ensure bucket status has error but no other status changes
+		// ensure no bucket status changes (ignoring conditions)
 		bucket := helper.GetBucket(bootstrapped)
 		require.NotNil(t, bucket)
 
@@ -758,7 +757,7 @@ func bucketSuccessfulProvisionTestSuite(t *testing.T, initBucket *cosiapi.Bucket
 
 		requestErr = nil
 
-		t.Run("error cleared", func(t *testing.T) {
+		t.Run("reconcile succeeds after rpc error", func(t *testing.T) {
 			createBucketReq = []*cosiproto.DriverCreateBucketRequest{}         // reset seen rpc calls
 			getBucketReq = []*cosiproto.DriverGetBucketRequest{}               // reset seen rpc calls
 			generateBucketIdReq = []*cosiproto.DriverGenerateBucketIdRequest{} // reset seen rpc calls
@@ -786,7 +785,6 @@ func bucketSuccessfulProvisionTestSuite(t *testing.T, initBucket *cosiapi.Bucket
 			assert.Equal(t, initBucket.Status.BucketID, bucket.Status.BucketID)
 			assert.Equal(t, initBucket.Status.BucketInfo, bucket.Status.BucketInfo)
 			assert.Equal(t, initBucket.Status.Protocols, bucket.Status.Protocols)
-			require.Nil(t, bucket.Status.Error)
 		})
 
 		t.Run("subsequent deletion", func(t *testing.T) {
@@ -885,7 +883,6 @@ func bucketProtoNotSupportedTestSuite(t *testing.T, baseBucket *cosiapi.Bucket, 
 		Reason:  "Reconciling",
 		Message: "Reconciling",
 	}, bucket.Status.Conditions)
-	initBucket.Status.ReadyToUse = ptr.To(false)
 	cositest.AssertStatusEqualIgnoringConditions(t, &bucket.Status, &initBucket.Status)
 
 	// Deletion tests don't apply here because no finalizers present
@@ -945,7 +942,6 @@ func bucketClaimRefInvalidTestSuite(t *testing.T, baseBucket *cosiapi.Bucket, he
 		Reason:  "Reconciling",
 		Message: "Reconciling",
 	}, bucket.Status.Conditions)
-	initBucket.Status.ReadyToUse = ptr.To(false)
 	cositest.AssertStatusEqualIgnoringConditions(t, &bucket.Status, &initBucket.Status)
 
 	t.Run("subsequent deletion", func(t *testing.T) {
@@ -957,7 +953,7 @@ func bucketClaimRefInvalidTestSuite(t *testing.T, baseBucket *cosiapi.Bucket, he
 
 		initBucket := helper.GetBucket(bootstrapped)
 		require.NotNil(t, initBucket)
-		assert.NotContains(t, initBucket.GetFinalizers(), cosiapi.ProtectionFinalizer)
+		assert.NotContains(t, initBucket.GetFinalizers(), internalapi.ProtectionFinalizer)
 		require.NoError(t, r.Delete(ctx, initBucket))
 
 		res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: cositest.NsName(initBucket)})
@@ -1030,7 +1026,7 @@ func bucketProvisionedWithWrongProtoTestSuite(t *testing.T, initBucket *cosiapi.
 	bucket := helper.GetBucket(bootstrapped)
 	require.NotNil(t, bucket)
 
-	assert.Contains(t, bucket.GetFinalizers(), cosiapi.ProtectionFinalizer)
+	assert.Contains(t, bucket.GetFinalizers(), internalapi.ProtectionFinalizer)
 	assert.Equal(t, initBucket.Spec, bucket.Spec)
 	// the ID is persisted before provisioning, so a provisioning failure still leaves it behind
 	assert.Equal(t, helper.ExpectBucketId(), bucket.Status.BucketID)
@@ -1338,7 +1334,6 @@ func bucketIdPersistenceTestSuite(t *testing.T, initBucket *cosiapi.Bucket, help
 			Reason:  "Reconciling",
 			Message: "Reconciling",
 		}, bucket.Status.Conditions)
-		initBucket.Status.ReadyToUse = ptr.To(false)
 		cositest.AssertStatusEqualIgnoringConditions(t, &bucket.Status, &initBucket.Status)
 
 		t.Run("subsequent deletion", func(t *testing.T) {
@@ -1438,13 +1433,13 @@ func bucketGenerateIdFailureTestSuite(t *testing.T, initBucket *cosiapi.Bucket, 
 		assert.ErrorIs(t, err, reconcile.TerminalError(nil))
 		assert.Empty(t, res)
 
-		// Validate: no ID was persisted, readyToUse stays false, no bucket was provisioned, and
-		// the terminal error surfaces in status.error.
+		// Validate: no ID was persisted, no bucket was provisioned, and the terminal error
+		// surfaces in the Provisioned condition.
 		helper.ValidateDriverRequest(t, createBucketReq, getBucketReq, nil)
 
 		bucket := &cosiapi.Bucket{}
 		require.NoError(t, r.Get(ctx, nsName, bucket))
-		assert.Contains(t, bucket.GetFinalizers(), cosiapi.ProtectionFinalizer)
+		assert.Contains(t, bucket.GetFinalizers(), internalapi.ProtectionFinalizer)
 		assert.Empty(t, bucket.Status.BucketID)
 		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 			Type:    cosiapi.ProvisionedConditionType,
@@ -1464,7 +1459,6 @@ func bucketGenerateIdFailureTestSuite(t *testing.T, initBucket *cosiapi.Bucket, 
 			Reason:  "Reconciling",
 			Message: "Reconciling",
 		}, bucket.Status.Conditions)
-		initBucket.Status.ReadyToUse = ptr.To(false)
 		cositest.AssertStatusEqualIgnoringConditions(t, &bucket.Status, &initBucket.Status)
 
 		t.Run("subsequent deletion", func(t *testing.T) {
@@ -1496,7 +1490,7 @@ func bucketGenerateIdFailureTestSuite(t *testing.T, initBucket *cosiapi.Bucket, 
 
 		bucket := &cosiapi.Bucket{}
 		require.NoError(t, r.Get(ctx, nsName, bucket))
-		assert.Contains(t, bucket.GetFinalizers(), cosiapi.ProtectionFinalizer)
+		assert.Contains(t, bucket.GetFinalizers(), internalapi.ProtectionFinalizer)
 		assert.Empty(t, bucket.Status.BucketID)
 
 		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
@@ -1517,7 +1511,6 @@ func bucketGenerateIdFailureTestSuite(t *testing.T, initBucket *cosiapi.Bucket, 
 			Reason:  "Reconciling",
 			Message: "Reconciling",
 		}, bucket.Status.Conditions)
-		initBucket.Status.ReadyToUse = ptr.To(false)
 		cositest.AssertStatusEqualIgnoringConditions(t, &bucket.Status, &initBucket.Status)
 
 		t.Run("subsequent deletion", func(t *testing.T) {
@@ -1547,7 +1540,7 @@ func bucketGenerateIdFailureTestSuite(t *testing.T, initBucket *cosiapi.Bucket, 
 
 		bucket := &cosiapi.Bucket{}
 		require.NoError(t, r.Get(ctx, nsName, bucket))
-		assert.Contains(t, bucket.GetFinalizers(), cosiapi.ProtectionFinalizer)
+		assert.Contains(t, bucket.GetFinalizers(), internalapi.ProtectionFinalizer)
 		assert.Empty(t, bucket.Status.BucketID)
 		cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 			Type:    cosiapi.ProvisionedConditionType,
@@ -1567,7 +1560,6 @@ func bucketGenerateIdFailureTestSuite(t *testing.T, initBucket *cosiapi.Bucket, 
 			Reason:  "Reconciling",
 			Message: "Reconciling",
 		}, bucket.Status.Conditions)
-		initBucket.Status.ReadyToUse = ptr.To(false)
 		cositest.AssertStatusEqualIgnoringConditions(t, &bucket.Status, &initBucket.Status)
 
 		t.Run("subsequent deletion", func(t *testing.T) {
@@ -1693,7 +1685,7 @@ func TestBucketReconciler_Reconcile(t *testing.T) {
 
 			bucket := new(staticBucketTestHelper).GetBucket(bootstrapped)
 			require.NotNil(t, bucket)
-			assert.Contains(t, bucket.GetFinalizers(), cosiapi.ProtectionFinalizer)
+			assert.Contains(t, bucket.GetFinalizers(), internalapi.ProtectionFinalizer)
 			assert.Equal(t, baseStaticBucket.Spec, bucket.Spec)
 			cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
 				Type:    cosiapi.ProvisionedConditionType,

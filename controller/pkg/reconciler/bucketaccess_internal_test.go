@@ -27,6 +27,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	cosiapi "sigs.k8s.io/container-object-storage-interface/client/apis/objectstorage/v1alpha2"
+	internalapi "sigs.k8s.io/container-object-storage-interface/internal/api"
 	cositest "sigs.k8s.io/container-object-storage-interface/internal/test"
 )
 
@@ -269,7 +270,7 @@ func Test_mapBucketClaimToWaitingBucketAccesses(t *testing.T) {
 		now := meta.Now()
 		deleting := newWaitingAccess("ns-a", "access-2", "claim-1")
 		deleting.DeletionTimestamp = &now
-		deleting.Finalizers = []string{cosiapi.ProtectionFinalizer}
+		deleting.Finalizers = []string{internalapi.ProtectionFinalizer}
 		bootstrapped := cositest.MustBootstrap(t, initialized, deleting)
 		r := &BucketAccessReconciler{Client: bootstrapped.Client, Scheme: bootstrapped.Client.Scheme()}
 		require.NoError(t, r.SetupWithManager(bootstrapped.Manager))

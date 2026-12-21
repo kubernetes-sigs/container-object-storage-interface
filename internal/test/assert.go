@@ -26,6 +26,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	cosiapi "sigs.k8s.io/container-object-storage-interface/client/apis/objectstorage/v1alpha2"
 	cosierr "sigs.k8s.io/container-object-storage-interface/internal/errors"
 )
 
@@ -84,6 +85,20 @@ func AssertConditionExistsAndMatches(t *testing.T, expected metav1.Condition, co
 	if !expected.LastTransitionTime.IsZero() {
 		assert.Equal(t, expected.LastTransitionTime, found.LastTransitionTime)
 	}
+}
+
+// AssertProvisioned asserts that the Provisioned condition in the given list is True/Succeeded.
+// Useful as a shorthand for precondition guards that a resource finished provisioning.
+func AssertProvisioned(t *testing.T, conditions []metav1.Condition) {
+	t.Helper()
+	AssertConditionExistsAndMatches(t, metav1.Condition{
+		Type:   cosiapi.ProvisionedConditionType,
+		Status: metav1.ConditionTrue,
+		Reason: cosiapi.SucceededConditionReason,
+		// AssertConditionExistsAndMatches only validates that the actual message CONTAINS this
+		// text, so it matches Bucket, BucketClaim, and BucketAccess success messages.
+		Message: "provisioning succeeded",
+	}, conditions)
 }
 
 // AssertCosiErrorRetryable asserts that the given error is a CosiError and is retryable.

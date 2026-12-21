@@ -141,6 +141,7 @@ type BucketClaimReference struct {
 // BucketStatus defines the observed state of Bucket.
 // +kubebuilder:validation:XValidation:message="bucketID cannot be removed once set",rule="!has(oldSelf.bucketID) || has(self.bucketID)"
 // +kubebuilder:validation:XValidation:message="protocols cannot be removed once set",rule="!has(oldSelf.protocols) || has(self.protocols)"
+// +kubebuilder:validation:MinProperties=1
 type BucketStatus struct {
 	// conditions represent the current state of the Bucket resource.
 	// The status of each condition is one of `True`, `False`, or `Unknown`.
@@ -162,10 +163,6 @@ type BucketStatus struct {
 	// +kubebuilder:validation:items:XValidation:rule=`self.type in ["Provisioned", "ProvisionFailed", "ResourcesValidated"]`,message="condition type must be one of Provisioned, ProvisionFailed, ResourcesValidated",fieldPath=.type
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty" patchStrategy:"merge" patchMergeKey:"type"`
-
-	// readyToUse indicates that the bucket is ready for consumption by workloads.
-	// +required
-	ReadyToUse *bool `json:"readyToUse,omitempty"`
 
 	// bucketID is the unique identifier for the backend bucket known to the driver.
 	// Must be at most 2048 characters and consist only of alphanumeric characters ([a-z0-9A-Z]),
@@ -194,11 +191,6 @@ type BucketStatus struct {
 	// +kubebuilder:validation:MinProperties=1
 	// +kubebuilder:validation:MaxProperties=128
 	BucketInfo map[string]string `json:"bucketInfo,omitempty"`
-
-	// error holds the most recent error message, with a timestamp.
-	// This is cleared when provisioning is successful.
-	// +optional
-	Error *TimestampedError `json:"error,omitempty"`
 }
 
 // +kubebuilder:object:root=true
@@ -234,4 +226,12 @@ type BucketList struct {
 
 func init() {
 	SchemeBuilder.Register(&Bucket{}, &BucketList{})
+}
+
+// Ensure Bucket implements ObjectWithStatusConditions interface
+var _ ObjectWithStatusConditions = &Bucket{}
+
+// GetStatusConditions implements StatusConditionsGetter, returning the status Conditions.
+func (s *Bucket) GetStatusConditions() []metav1.Condition {
+	return s.Status.Conditions
 }

@@ -34,7 +34,6 @@ rules:
   resources:
   - bucketaccesses/finalizers
   - bucketclaims/finalizers
-  - buckets/finalizers
   verbs:
   - update
 - apiGroups:
@@ -42,7 +41,6 @@ rules:
   resources:
   - bucketaccesses/status
   - bucketclaims/status
-  - buckets/status
   verbs:
   - get
   - update

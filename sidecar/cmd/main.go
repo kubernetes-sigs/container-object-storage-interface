@@ -35,6 +35,7 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	objectstoragev1alpha2 "sigs.k8s.io/container-object-storage-interface/client/apis/objectstorage/v1alpha2"
+	proto "sigs.k8s.io/container-object-storage-interface/proto"
 	reconciler "sigs.k8s.io/container-object-storage-interface/sidecar/pkg/reconciler"
 )
 
@@ -127,9 +128,9 @@ func main() {
 
 	ctx := ctrl.SetupSignalHandler()
 
-	rpcEndpoint, ok := os.LookupEnv(objectstoragev1alpha2.RpcEndpointEnvVarName)
+	rpcEndpoint, ok := os.LookupEnv(proto.RpcEndpointEnvVarName)
 	if !ok {
-		rpcEndpoint = objectstoragev1alpha2.RpcEndpointDefault
+		rpcEndpoint = proto.RpcEndpointDefault
 	}
 
 	logger.Info("attempting connection to driver", "endpoint", rpcEndpoint)
