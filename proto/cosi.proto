@@ -173,6 +173,10 @@ message CredentialInfo {
 
     // Credential info for Google Cloud Storage protocol access.
     GcsCredentialInfo gcs = 3;
+
+    // OPTIONAL. PEM-encoded CertificateAuthority that clients can use to validate the object store endpoint.
+    string certificate_authority = 15;
+    // Note: 15 is largest field num needing 1-byte gRPC encoding. COSI unlikely to need 15+ protos.
 }
 
 message S3BucketInfo {

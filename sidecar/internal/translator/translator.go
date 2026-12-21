@@ -127,6 +127,16 @@ func CredentialsToApi(
 		MergeApiInfoIntoStringMap(info, allProtoCredentials)
 	}
 
+	// COSI_PROTOCOL (required)
+	// Note: this is classified as Bucket Info, but it is only reported with credentials because
+	// that is the only time a single proto is guaranteed.
+	allProtoCredentials[string(cosiapi.BucketInfoVar_Protocol)] = string(validation.ExpectedProtocol)
+
+	// COSI_CERTIFICATE_AUTHORITY (optional)
+	if ci.CertificateAuthority != "" {
+		allProtoCredentials[string(cosiapi.CredentialVar_CertificateAuthority)] = string(ci.CertificateAuthority)
+	}
+
 	if len(errs) > 0 {
 		return nil, fmt.Errorf("errors translating access credentials: %w", errors.Join(errs...))
 	}

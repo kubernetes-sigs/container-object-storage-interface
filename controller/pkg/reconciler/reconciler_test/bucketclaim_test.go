@@ -901,7 +901,7 @@ func TestBucketClaimReconcile(t *testing.T) {
 					}, claim.Status.Conditions)
 				})
 
-				t.Run("Provisioned=True is downgraded when the Bucket reports Provisioned=False", func(t *testing.T) {
+				t.Run("Provisioned=True downgraded when Bucket Provisioned=False", func(t *testing.T) {
 					// Set up: complete claim provisioning so the claim has Provisioned=True, then
 					// make the Bucket report Provisioned=False, as the Sidecar would after
 					// definite loss of the backend bucket. Unlike the claim's own errors (see test

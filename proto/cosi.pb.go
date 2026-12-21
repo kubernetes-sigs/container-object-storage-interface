@@ -458,9 +458,11 @@ type CredentialInfo struct {
 	// Credential info for Azure (Blob) protocol access.
 	Azure *AzureCredentialInfo `protobuf:"bytes,2,opt,name=azure,proto3" json:"azure,omitempty"`
 	// Credential info for Google Cloud Storage protocol access.
-	Gcs           *GcsCredentialInfo `protobuf:"bytes,3,opt,name=gcs,proto3" json:"gcs,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Gcs *GcsCredentialInfo `protobuf:"bytes,3,opt,name=gcs,proto3" json:"gcs,omitempty"`
+	// OPTIONAL. PEM-encoded CertificateAuthority that clients can use to validate the object store endpoint.
+	CertificateAuthority string `protobuf:"bytes,15,opt,name=certificate_authority,json=certificateAuthority,proto3" json:"certificate_authority,omitempty"` // Note: 15 is largest field num needing 1-byte gRPC encoding. COSI unlikely to need 15+ protos.
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *CredentialInfo) Reset() {
@@ -512,6 +514,13 @@ func (x *CredentialInfo) GetGcs() *GcsCredentialInfo {
 		return x.Gcs
 	}
 	return nil
+}
+
+func (x *CredentialInfo) GetCertificateAuthority() string {
+	if x != nil {
+		return x.CertificateAuthority
+	}
+	return ""
 }
 
 type S3BucketInfo struct {
@@ -2295,11 +2304,12 @@ const file_cosi_proto_rawDesc = "" +
 	"BucketInfo\x127\n" +
 	"\x02s3\x18\x01 \x01(\v2'.sigs.k8s.io.cosi.v1alpha2.S3BucketInfoR\x02s3\x12@\n" +
 	"\x05azure\x18\x02 \x01(\v2*.sigs.k8s.io.cosi.v1alpha2.AzureBucketInfoR\x05azure\x12:\n" +
-	"\x03gcs\x18\x03 \x01(\v2(.sigs.k8s.io.cosi.v1alpha2.GcsBucketInfoR\x03gcs\"\xd3\x01\n" +
+	"\x03gcs\x18\x03 \x01(\v2(.sigs.k8s.io.cosi.v1alpha2.GcsBucketInfoR\x03gcs\"\x88\x02\n" +
 	"\x0eCredentialInfo\x12;\n" +
 	"\x02s3\x18\x01 \x01(\v2+.sigs.k8s.io.cosi.v1alpha2.S3CredentialInfoR\x02s3\x12D\n" +
 	"\x05azure\x18\x02 \x01(\v2..sigs.k8s.io.cosi.v1alpha2.AzureCredentialInfoR\x05azure\x12>\n" +
-	"\x03gcs\x18\x03 \x01(\v2,.sigs.k8s.io.cosi.v1alpha2.GcsCredentialInfoR\x03gcs\"\xbc\x01\n" +
+	"\x03gcs\x18\x03 \x01(\v2,.sigs.k8s.io.cosi.v1alpha2.GcsCredentialInfoR\x03gcs\x123\n" +
+	"\x15certificate_authority\x18\x0f \x01(\tR\x14certificateAuthority\"\xbc\x01\n" +
 	"\fS3BucketInfo\x12\x1f\n" +
 	"\vbucket_name\x18\x01 \x01(\tR\n" +
 	"bucketName\x12\x1a\n" +

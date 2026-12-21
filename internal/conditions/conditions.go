@@ -45,7 +45,8 @@ func setStatusCondition(conditions *[]metav1.Condition, newCondition metav1.Cond
 			"originalLength", len(newCondition.Message),
 			"originalMessage", newCondition.Message,
 		)
-		newCondition.Message = newCondition.Message[:32767]
+		runes := []rune(newCondition.Message) // don't split multi-byte chars
+		newCondition.Message = string(runes[:32767])
 	}
 
 	return meta.SetStatusCondition(conditions, newCondition)
