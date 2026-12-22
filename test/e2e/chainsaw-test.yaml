@@ -6,6 +6,10 @@ metadata:
 spec:
   template: true
 
+  bindings:
+    - name: secret_name # test to see if we can set a dynamic secret name
+      value: ($namespace)
+
   # The COSI controller and the sample driver (with its credentials Secrets)
   # are required to be deployed and Ready before this suite runs. The suite
   # itself is purely functional - it does not deploy or configure any
