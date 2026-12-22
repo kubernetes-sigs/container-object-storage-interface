@@ -7,6 +7,8 @@ spec:
   bindings:
   - name: namespace
     value: ($namespace)
+  - name: secret_name
+    value: ($secret_name)
   # The Job mounts the credentials Secret as environment variables via envFrom.
   # The COSI sidecar populates the following keys:
   #   BUCKET_NAME             -> bucket name

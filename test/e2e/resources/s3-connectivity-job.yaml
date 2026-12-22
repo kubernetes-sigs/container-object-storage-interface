@@ -19,7 +19,7 @@ spec:
         imagePullPolicy: IfNotPresent
         envFrom:
         - secretRef:
-            name: ($namespace)
+            name: ($secret_name)
         command: ["/bin/bash", "-c"]
         args:
         - |
