@@ -393,9 +393,9 @@ func TestBucketAccessReconciler_Reconcile(t *testing.T) {
 			assert.NoError(t, err)
 			assert.Empty(t, res)
 
-			require.Len(t, grantRequests, 1)
+			// access is granted only until it succeeds: no repeat grant for a provisioned access
+			require.Len(t, grantRequests, 0)
 			require.Len(t, revokeRequests, 0)
-			assertGrantRequest(t, grantRequests[0])
 
 			access, rwBucket, roBucket, rwSec, roSec := getAllResources(bootstrapped)
 
@@ -523,7 +523,8 @@ func TestBucketAccessReconciler_Reconcile(t *testing.T) {
 			assert.Equal(t, initRoBucket, roBucket)
 		})
 
-		t.Run("backend credentials rotated", func(t *testing.T) {
+		t.Run("provisioned BucketAccess reconcile does not rotate credentials", func(t *testing.T) {
+			// A provisioned BucketAccess is not granted again, so its Secrets keep the original credentials.
 			bootstrapped, r := testSuccessfulProvision(t, rpcClient)
 			ctx := bootstrapped.ContextWithLogger
 
@@ -550,9 +551,8 @@ func TestBucketAccessReconciler_Reconcile(t *testing.T) {
 			assert.NoError(t, err)
 			assert.Empty(t, res)
 
-			require.Len(t, grantRequests, 1)
+			require.Len(t, grantRequests, 0)
 			require.Len(t, revokeRequests, 0)
-			assertGrantRequest(t, grantRequests[0])
 
 			access, rwBucket, roBucket, rwSec, roSec := getAllResources(bootstrapped)
 
@@ -561,182 +561,15 @@ func TestBucketAccessReconciler_Reconcile(t *testing.T) {
 			assert.Equal(t, initAccess.Spec, access.Spec)
 			assert.Equal(t, initAccess.Status, access.Status)
 
-			// secrets change their access key ID only
-			assert.Equal(t, "rotatedsharedaccesskey", rwSec.StringData[string(cosiapi.CredentialVar_S3_AccessKeyId)])
-			assert.Equal(t, "rotatedsharedaccesskey", roSec.StringData[string(cosiapi.CredentialVar_S3_AccessKeyId)])
-			{ // other secret data stays the same
-				rwsCopy := rwSec.DeepCopy()
-				rosCopy := roSec.DeepCopy()
-				rwsCopy.StringData[string(cosiapi.CredentialVar_S3_AccessKeyId)] = "sharedaccesskey"
-				rosCopy.StringData[string(cosiapi.CredentialVar_S3_AccessKeyId)] = "sharedaccesskey"
-				assert.Equal(t, initRwSec.StringData, rwsCopy.StringData)
-				assert.Equal(t, initRoSec.StringData, rosCopy.StringData)
-			}
+			// secrets keep the original credentials
+			assert.Equal(t, "sharedaccesskey", rwSec.StringData[string(cosiapi.CredentialVar_S3_AccessKeyId)])
+			assert.Equal(t, "sharedaccesskey", roSec.StringData[string(cosiapi.CredentialVar_S3_AccessKeyId)])
+			assert.Equal(t, initRwSec.StringData, rwSec.StringData)
+			assert.Equal(t, initRoSec.StringData, roSec.StringData)
 
 			// buckets must not be changed
 			assert.Equal(t, initRwBucket, rwBucket)
 			assert.Equal(t, initRoBucket, roBucket)
-		})
-
-		t.Run("subsequent error reporting and clearing", func(t *testing.T) {
-			// RPC errors should be reported for debugging without modifying provisioned status
-
-			// base for error reporting tests, build on successful provision test
-			testReconcileErrorsReported := func(
-				t *testing.T,
-				bootstrapped *cositest.Dependencies,
-				reconciler *sidecar.BucketAccessReconciler,
-			) {
-				ctx := bootstrapped.ContextWithLogger
-
-				initAccess, initRwBucket, initRoBucket, initRwSec, initRoSec := getAllResources(bootstrapped)
-
-				grantRequests = []*cosiproto.DriverGrantBucketAccessRequest{} // empty the seen rpc requests
-				grantError = grpcstatus.Error(codes.Unknown, "fake rpc error")
-				revokeRequests = []*cosiproto.DriverRevokeBucketAccessRequest{} // empty the seen rpc requests
-				revokeError = nil
-
-				res, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: cositest.NsName(&baseAccess)})
-				assert.Error(t, err)
-				assert.NotErrorIs(t, err, reconcile.TerminalError(nil))
-				assert.Empty(t, res)
-
-				require.Len(t, grantRequests, 1)
-				require.Len(t, revokeRequests, 0)
-				assertGrantRequest(t, grantRequests[0])
-
-				access, rwBucket, roBucket, rwSec, roSec := getAllResources(bootstrapped)
-
-				// access has error but otherwise doesn't change
-				assert.Equal(t, initAccess.Finalizers, access.Finalizers)
-				assert.Equal(t, initAccess.Spec, access.Spec)
-				cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
-					Type:    cosiapi.ProvisionedConditionType,
-					Status:  metav1.ConditionTrue, // MONOTONIC! Do not revert here
-					Reason:  cosiapi.SucceededConditionReason,
-					Message: "BucketAccess provisioning succeeded",
-				}, access.Status.Conditions)
-				cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
-					Type:    cosiapi.ProvisionFailedConditionType,
-					Status:  metav1.ConditionUnknown, // TODO: should be True with RetryableDriverError
-					Reason:  "Reconciling",
-					Message: "Reconciling",
-				}, access.Status.Conditions)
-				cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
-					Type:    cosiapi.ResourcesValidatedConditionType,
-					Status:  metav1.ConditionUnknown,
-					Reason:  "Reconciling",
-					Message: "Reconciling",
-				}, access.Status.Conditions)
-				cositest.AssertStatusEqualIgnoringConditions(t, &access.Status, &initAccess.Status)
-
-				// secrets don't change
-				assert.Equal(t, initRwSec.StringData, rwSec.StringData)
-				assert.Equal(t, initRoSec.StringData, roSec.StringData)
-
-				// buckets must not be changed
-				assert.Equal(t, initRwBucket, rwBucket)
-				assert.Equal(t, initRoBucket, roBucket)
-			}
-
-			t.Run("error reported", func(t *testing.T) {
-				bootstrapped, r := testSuccessfulProvision(t, rpcClient)
-				testReconcileErrorsReported(t, bootstrapped, r)
-			})
-
-			t.Run("error cleared", func(t *testing.T) {
-				bootstrapped, r := testSuccessfulProvision(t, rpcClient)
-				ctx := bootstrapped.ContextWithLogger
-
-				initAccess, initRwBucket, initRoBucket, initRwSec, initRoSec := getAllResources(bootstrapped)
-
-				testReconcileErrorsReported(t, bootstrapped, r)
-
-				grantRequests = []*cosiproto.DriverGrantBucketAccessRequest{} // empty the seen rpc requests
-				grantError = nil
-				revokeRequests = []*cosiproto.DriverRevokeBucketAccessRequest{} // empty the seen rpc requests
-				revokeError = nil
-
-				res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: cositest.NsName(&baseAccess)})
-				assert.NoError(t, err)
-				assert.Empty(t, res)
-
-				require.Len(t, grantRequests, 1)
-				require.Len(t, revokeRequests, 0)
-				assertGrantRequest(t, grantRequests[0])
-
-				access, rwBucket, roBucket, rwSec, roSec := getAllResources(bootstrapped)
-
-				// access returns to happy state
-				assert.Equal(t, initAccess.Finalizers, access.Finalizers)
-				assert.Equal(t, initAccess.Spec, access.Spec)
-				assert.Equal(t, initAccess.Status, access.Status) // full equality, even of conditions
-
-				// secrets don't change
-				assert.Equal(t, initRwSec.StringData, rwSec.StringData)
-				assert.Equal(t, initRoSec.StringData, roSec.StringData)
-
-				// buckets must not be changed
-				assert.Equal(t, initRwBucket, rwBucket)
-				assert.Equal(t, initRoBucket, roBucket)
-			})
-
-			t.Run("deletion after errs reported", func(t *testing.T) {
-				bootstrapped, r := testSuccessfulProvision(t, rpcClient)
-				ctx := bootstrapped.ContextWithLogger
-
-				initAccess, initRwBucket, initRoBucket, _, _ := getAllResources(bootstrapped)
-
-				testReconcileErrorsReported(t, bootstrapped, r)
-
-				require.NoError(t, bootstrapped.Client.Delete(ctx, initAccess.DeepCopy()))
-
-				grantRequests = []*cosiproto.DriverGrantBucketAccessRequest{} // empty the seen rpc requests
-				grantError = nil
-				revokeRequests = []*cosiproto.DriverRevokeBucketAccessRequest{} // empty the seen rpc requests
-				revokeError = nil
-
-				res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: cositest.NsName(&baseAccess)})
-				assert.NoError(t, err)
-				assert.Empty(t, res)
-
-				require.Len(t, grantRequests, 0)
-				require.Len(t, revokeRequests, 1)
-				assertRevokeRequest(t, revokeRequests[0])
-
-				access, rwBucket, roBucket, _, _ := getAllResources(bootstrapped)
-
-				// access doesn't change
-				assert.Contains(t, access.GetFinalizers(), internalapi.ProtectionFinalizer) // Controller still needs to clean up
-				assert.Equal(t, initAccess.Spec, access.Spec)
-				cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
-					Type:    cosiapi.ProvisionedConditionType,
-					Status:  metav1.ConditionFalse,
-					Reason:  cosiapi.DeletingConditionReason,
-					Message: "BucketAccess is being deleted",
-				}, access.Status.Conditions)
-				cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
-					Type:    cosiapi.ProvisionFailedConditionType,
-					Status:  metav1.ConditionUnknown, // TODO: should be False
-					Reason:  "Reconciling",
-					Message: "Reconciling",
-				}, access.Status.Conditions)
-				cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
-					Type:    cosiapi.ResourcesValidatedConditionType,
-					Status:  metav1.ConditionUnknown,
-					Reason:  "Reconciling",
-					Message: "Reconciling",
-				}, access.Status.Conditions)
-				cositest.AssertStatusEqualIgnoringConditions(t, &access.Status, &initAccess.Status)
-
-				// secrets are deleted
-				bootstrapped.AssertResourceDoesNotExist(t, cositest.SecretNsName(&baseAccess, 0), &corev1.Secret{})
-				bootstrapped.AssertResourceDoesNotExist(t, cositest.SecretNsName(&baseAccess, 1), &corev1.Secret{})
-
-				// buckets must not be changed
-				assert.Equal(t, initRwBucket, rwBucket)
-				assert.Equal(t, initRoBucket, roBucket)
-			})
 		})
 	})
 

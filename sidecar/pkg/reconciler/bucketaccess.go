@@ -210,6 +210,22 @@ func (r *BucketAccessReconciler) reconcile(
 		}
 	}
 
+	accountID, err := getAccountIdIfSet(access)
+	if err != nil {
+		logger.Error(err, "failed to determine the account ID")
+		return err
+	}
+
+	// If access was already granted under the recorded account ID, do not grant again: many
+	// backends show a secret key only once, so a repeat call can replace credentials that
+	// workloads still use. Without this, every provisioned BucketAccess is granted again
+	// whenever a new Sidecar becomes leader.
+	accessProv := conditions.GetStatusConditionStatus(access.Status.Conditions, cosiapi.ProvisionedConditionType)
+	if accessProv == metav1.ConditionTrue && accountID != "" {
+		logger.Info("not calling driver to grant access to already-provisioned BucketAccess", "accountID", accountID)
+		return nil
+	}
+
 	if err := r.getAndValidateAllAccessedBuckets(ctx, access); err != nil {
 		logger.Error(err, "failed to validate accessed Buckets for BucketAccess")
 		return err
@@ -227,12 +243,6 @@ func (r *BucketAccessReconciler) reconcile(
 	if err != nil {
 		logger.Error(err, "failed to build internal representation of grant-access configuration")
 		return fmt.Errorf("failed to build internal representation of grant-access configuration: %w", err)
-	}
-
-	accountID, err := getAccountIdIfSet(access)
-	if err != nil {
-		logger.Error(err, "failed to determine the account ID")
-		return err
 	}
 
 	if accountID == "" {
