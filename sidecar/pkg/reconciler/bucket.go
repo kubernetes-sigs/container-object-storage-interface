@@ -188,6 +188,14 @@ func (r *BucketReconciler) reconcile(ctx context.Context, logger logr.Logger, bu
 		return nil
 	}
 
+	// A claim can be deleted while the Bucket is retained or still awaiting deletion.
+	// Leave its status alone until the Bucket itself is marked for deletion.
+	_, claimDeleting := bucket.Annotations[internalapi.BucketClaimBeingDeletedAnnotation]
+	if claimDeleting && bucket.GetDeletionTimestamp().IsZero() {
+		logger.Info("not reconciling Bucket whose BucketClaim is being deleted")
+		return nil
+	}
+
 	if updated := conditions.SetReconciling(&bucket.Status.Conditions); updated {
 		if err := r.Status().Update(ctx, bucket); err != nil {
 			logger.Error(err, "failed to update reconciling status conditions")
@@ -198,12 +206,6 @@ func (r *BucketReconciler) reconcile(ctx context.Context, logger logr.Logger, bu
 	if !bucket.GetDeletionTimestamp().IsZero() {
 		logger.Info("beginning Bucket deletion")
 		return r.reconcileDelete(ctx, logger, bucket)
-	}
-
-	// BucketClaim is deleting, but Bucket not marked for deletion
-	if _, claimDeleting := bucket.Annotations[internalapi.BucketClaimBeingDeletedAnnotation]; claimDeleting {
-		logger.Info("not reconciling Bucket whose BucketClaim is being deleted")
-		return cosierr.NonRetryableResourcesInvalidError(fmt.Errorf("not reconciling Bucket whose BucketClaim is being deleted"))
 	}
 
 	requiredProtos, err := objectProtocolListFromApiList(bucket.Spec.Protocols)
