@@ -482,7 +482,7 @@ func (r *BucketClaimReconciler) reconcileDelete(
 		return r.removeClaimFinalizer(ctx, logger, claim)
 	}
 
-	logger = logger.WithValues("bucketDeletionPolicy", cosiapi.BucketDeletionPolicyRetain)
+	logger = logger.WithValues("bucketDeletionPolicy", bucket.Spec.DeletionPolicy)
 
 	switch bucket.Spec.DeletionPolicy {
 	case cosiapi.BucketDeletionPolicyRetain:

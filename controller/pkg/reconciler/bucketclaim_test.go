@@ -21,6 +21,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/go-logr/logr/funcr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -414,4 +415,17 @@ func Test_createIntermediateBucket(t *testing.T) {
 		assert.NotErrorIs(t, err, &cosierr.CosiError{})
 		assert.Nil(t, bucket)
 	})
+}
+
+func TestDeleteLogsBucketPolicy(t *testing.T) {
+	claim := &cosiapi.BucketClaim{ObjectMeta: meta.ObjectMeta{Name: "claim", Namespace: "ns", UID: "uid"}}
+	bucket := &cosiapi.Bucket{ObjectMeta: meta.ObjectMeta{Name: "bucket"}}
+	bucket.Spec.BucketClaimRef = cosiapi.BucketClaimReference{Name: claim.Name, Namespace: claim.Namespace, UID: claim.UID}
+	bucket.Spec.DeletionPolicy = cosiapi.BucketDeletionPolicyDelete
+	deps := cositest.MustBootstrap(t, claim, bucket)
+	r := &BucketClaimReconciler{Client: deps.Client}
+	var logs string
+	logger := funcr.NewJSON(func(line string) { logs += line }, funcr.Options{})
+	require.NoError(t, r.reconcileDelete(deps.ContextWithLogger, logger, claim, bucket.Name, false))
+	assert.Contains(t, logs, `"bucketDeletionPolicy":"Delete"`)
 }

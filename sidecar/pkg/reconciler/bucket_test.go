@@ -386,8 +386,7 @@ func bucketDeletionTestSuite(t *testing.T,
 			require.NoError(t, r.Update(ctx, initBucket))
 
 			res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: cositest.NsName(initBucket)})
-			assert.Error(t, err)
-			assert.ErrorIs(t, err, reconcile.TerminalError(nil))
+			require.NoError(t, err)
 			assert.Empty(t, res)
 
 			assert.Empty(t, deleteBucketReq) // should not call driver to delete
@@ -397,27 +396,7 @@ func bucketDeletionTestSuite(t *testing.T,
 			assert.Equal(t, initBucket.Annotations, bucket.Annotations)
 			assert.Contains(t, bucket.GetFinalizers(), internalapi.ProtectionFinalizer) // finalizer should not be removed
 			assert.Equal(t, initBucket.Spec, bucket.Spec)
-			assert.Equal(t, initBucket.Status.BucketID, bucket.Status.BucketID)
-			assert.Equal(t, initBucket.Status.Protocols, bucket.Status.Protocols)
-			assert.Equal(t, initBucket.Status.BucketInfo, bucket.Status.BucketInfo)
-
-			// provisioned condition should not change
-			provCond := meta.FindStatusCondition(bucket.Status.Conditions, cosiapi.ProvisionedConditionType)
-			require.NotNil(t, provCond)
-			cositest.AssertConditionExistsAndMatches(t, *provCond, bucket.Status.Conditions)
-
-			cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
-				Type:    cosiapi.ProvisionFailedConditionType,
-				Status:  metav1.ConditionUnknown,
-				Reason:  "Reconciling",
-				Message: "Reconciling",
-			}, bucket.Status.Conditions)
-			cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
-				Type:    cosiapi.ResourcesValidatedConditionType,
-				Status:  metav1.ConditionUnknown,
-				Reason:  "Reconciling",
-				Message: "Reconciling",
-			}, bucket.Status.Conditions)
+			assert.Equal(t, initBucket.Status, bucket.Status)
 		})
 	})
 
@@ -526,8 +505,7 @@ func bucketDeletionTestSuite(t *testing.T,
 			require.NoError(t, r.Update(ctx, initBucket))
 
 			res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: cositest.NsName(initBucket)})
-			assert.Error(t, err)
-			assert.ErrorIs(t, err, reconcile.TerminalError(nil))
+			require.NoError(t, err)
 			assert.Empty(t, res)
 
 			assert.Empty(t, deleteBucketReq) // should not call driver to delete
@@ -537,25 +515,7 @@ func bucketDeletionTestSuite(t *testing.T,
 			assert.Equal(t, initBucket.Annotations, bucket.Annotations)
 			assert.Contains(t, bucket.GetFinalizers(), internalapi.ProtectionFinalizer) // finalizer should not be removed
 			assert.Equal(t, initBucket.Spec, bucket.Spec)
-
-			// provisioned condition should not change
-			provCond := meta.FindStatusCondition(bucket.Status.Conditions, cosiapi.ProvisionedConditionType)
-			require.NotNil(t, provCond)
-			cositest.AssertConditionExistsAndMatches(t, *provCond, bucket.Status.Conditions)
-
-			cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
-				Type:    cosiapi.ProvisionFailedConditionType,
-				Status:  metav1.ConditionUnknown,
-				Reason:  "Reconciling",
-				Message: "Reconciling",
-			}, bucket.Status.Conditions)
-			cositest.AssertConditionExistsAndMatches(t, metav1.Condition{
-				Type:    cosiapi.ResourcesValidatedConditionType,
-				Status:  metav1.ConditionUnknown,
-				Reason:  "Reconciling",
-				Message: "Reconciling",
-			}, bucket.Status.Conditions)
-			cositest.AssertStatusEqualIgnoringConditions(t, &bucket.Status, &initBucket.Status)
+			assert.Equal(t, initBucket.Status, bucket.Status)
 		})
 	})
 }
