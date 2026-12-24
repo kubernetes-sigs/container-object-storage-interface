@@ -1292,6 +1292,23 @@ func TestBucketClaimReconcile(t *testing.T) {
 			require.NotNil(t, initClaim)
 			require.NotNil(t, initBucket)
 
+			access := &cosiapi.BucketAccess{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "my-access",
+					Namespace: initClaim.Namespace,
+				},
+				Spec: cosiapi.BucketAccessSpec{
+					BucketAccessClassName: "ignored",
+					Protocol:              cosiapi.ObjectProtocolS3,
+					BucketClaims: []cosiapi.BucketClaimAccess{
+						{
+							BucketClaimName: initClaim.Name,
+						},
+					},
+				},
+			}
+			require.NoError(t, r.Create(ctx, access))
+
 			if initClaim.Annotations == nil {
 				initClaim.Annotations = map[string]string{}
 			}
@@ -1317,6 +1334,34 @@ func TestBucketClaimReconcile(t *testing.T) {
 				Reason:  cosiapi.DeletingConditionReason,
 				Message: "BucketClaim is being deleted",
 			}, claim.Status.Conditions)
+		})
+
+		t.Run("stale annotation without BucketAccesses, removed and deletion proceeds", func(t *testing.T) {
+			bootstrapped := deps.MustCopy()
+			ctx := bootstrapped.ContextWithLogger
+			r := claimReconcilerForClient(bootstrapped.Client)
+
+			initClaim, initBucket := getClaimAndBucket(bootstrapped)
+			require.NotNil(t, initClaim)
+			require.NotNil(t, initBucket)
+
+			// Left behind when several BucketAccesses were deleted at once and each saw the others.
+			if initClaim.Annotations == nil {
+				initClaim.Annotations = map[string]string{}
+			}
+			initClaim.Annotations[internalapi.HasBucketAccessReferencesAnnotation] = ""
+			require.NoError(t, r.Update(ctx, initClaim))
+			require.NoError(t, r.Delete(ctx, initClaim))
+
+			res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: cositest.NsName(&baseDynamicClaim)})
+			assert.NoError(t, err)
+			assert.Empty(t, res)
+
+			claim, bucket := getClaimAndBucket(bootstrapped)
+			require.NotNil(t, claim)
+			assert.NotContains(t, claim.GetAnnotations(), internalapi.HasBucketAccessReferencesAnnotation)
+			assert.Contains(t, claim.GetFinalizers(), internalapi.ProtectionFinalizer)
+			assert.Nil(t, bucket) // deletion continued
 		})
 
 		t.Run("race protection re-check, blocks when annotation missing", func(t *testing.T) {

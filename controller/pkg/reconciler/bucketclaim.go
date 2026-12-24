@@ -425,14 +425,7 @@ func (r *BucketClaimReconciler) reconcileDelete(
 		}
 	}
 
-	// If BucketAccess reference annotation exists on the BucketClaim, exit without retry
-	if hasBucketAccessReferencesAnnotation(claim) {
-		logger.Info("waiting for BucketAccess cleanup before deleting BucketClaim")
-		return nil
-	}
-
-	// Re-check for any race protection.
-	// If BucketAccesses object referencing the BucketClaim still exist, block deletion.
+	// If BucketAccesses referencing the BucketClaim still exist, block deletion.
 	referencingAccessNames, err := listReferencingBucketAccessNames(ctx, r.Client, claim)
 	if err != nil {
 		logger.Error(err, "failed to verify BucketAccess references before BucketClaim deletion")
@@ -443,6 +436,18 @@ func (r *BucketClaimReconciler) reconcileDelete(
 		logger.Info("waiting for BucketAccess cleanup before deleting BucketClaim",
 			"referencingBucketAccesses", referencingAccessNames)
 		return nil
+	}
+
+	// No BucketAccess references the claim, so the mark is stale. When several BucketAccesses are
+	// deleted at once, each can still see the others and none removes the mark. Remove it here;
+	// if a BucketAccess marks the claim meanwhile, the update conflicts and the claim is requeued.
+	if hasBucketAccessReferencesAnnotation(claim) {
+		delete(claim.Annotations, internalapi.HasBucketAccessReferencesAnnotation)
+		if err := r.Update(ctx, claim); err != nil {
+			logger.Error(err, "failed to remove stale BucketAccess reference mark from BucketClaim")
+			return fmt.Errorf("failed to remove stale BucketAccess reference mark from BucketClaim: %w", err)
+		}
+		logger.Info("removed stale BucketAccess reference mark from BucketClaim")
 	}
 
 	bucket := &cosiapi.Bucket{}
