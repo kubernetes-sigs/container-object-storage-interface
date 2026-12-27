@@ -17,6 +17,7 @@ limitations under the License.
 package conditions
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -24,6 +25,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	cosiapi "sigs.k8s.io/container-object-storage-interface/client/apis/objectstorage/v1alpha2"
 )
 
 func TestSetInitializing(t *testing.T) {
@@ -124,4 +127,37 @@ func copyConditions(conditions []metav1.Condition) []metav1.Condition {
 	copied := make([]metav1.Condition, len(conditions))
 	copy(copied, conditions)
 	return copied
+}
+
+func TestSetStatusConditions_messageTruncation(t *testing.T) {
+	tests := []struct {
+		name    string
+		message string
+		want    string
+	}{
+		{"at limit", strings.Repeat("a", 32767), strings.Repeat("a", 32767)},
+		{"over limit", strings.Repeat("a", 32768), strings.Repeat("a", 32767)},
+		{"multi-byte, over limit in bytes only", strings.Repeat("é", 20000), strings.Repeat("é", 20000)},
+		{"multi-byte, at limit", strings.Repeat("é", 32767), strings.Repeat("é", 32767)},
+		{"multi-byte, over limit", strings.Repeat("é", 32768), strings.Repeat("é", 32767)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			conditions := []metav1.Condition{}
+			newCond := metav1.Condition{
+				Type:    cosiapi.ProvisionedConditionType,
+				Status:  metav1.ConditionFalse,
+				Reason:  cosiapi.NonRetryableDriverErrorConditionReason,
+				Message: tt.message,
+			}
+
+			assert.True(t, SetStatusConditions(&conditions, newCond))
+			require.Len(t, conditions, 1)
+			// don't use assert.Equal() here, it would print the whole message on failure
+			assert.True(t, tt.want == conditions[0].Message, "got message with %d bytes", len(conditions[0].Message))
+
+			// applying the same message again must not report a change
+			assert.False(t, SetStatusConditions(&conditions, newCond))
+		})
+	}
 }

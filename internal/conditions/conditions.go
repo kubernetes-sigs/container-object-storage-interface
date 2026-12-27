@@ -24,6 +24,9 @@ import (
 	cosiapi "sigs.k8s.io/container-object-storage-interface/client/apis/objectstorage/v1alpha2"
 )
 
+// maxMessageLength is the number of characters (not bytes) kept in a condition message.
+const maxMessageLength = 32767
+
 var allConditions = []string{
 	cosiapi.ProvisionedConditionType,
 	cosiapi.ProvisionFailedConditionType,
@@ -38,15 +41,16 @@ func setStatusCondition(conditions *[]metav1.Condition, newCondition metav1.Cond
 	// e2e tests adds complexity that will slow release.
 	newCondition.ObservedGeneration = 0
 
-	// Message max length is 32768. Truncate to 32767 to avoid potential off-by-1 errors.
-	if len(newCondition.Message) > 32767 {
+	// Message max length is 32768 characters, not bytes. Truncate to 32767 to avoid potential
+	// off-by-1 errors. Compare and cut the same unit (runes): a message with multi-byte characters
+	// can be over the limit in bytes while being under it in characters.
+	if runes := []rune(newCondition.Message); len(runes) > maxMessageLength {
 		logger := ctrl.Log.WithName("conditions")
 		logger.Info("truncating condition message to 32767 characters",
-			"originalLength", len(newCondition.Message),
+			"originalLength", len(runes),
 			"originalMessage", newCondition.Message,
 		)
-		runes := []rune(newCondition.Message) // don't split multi-byte chars
-		newCondition.Message = string(runes[:32767])
+		newCondition.Message = string(runes[:maxMessageLength]) // don't split multi-byte chars
 	}
 
 	return meta.SetStatusCondition(conditions, newCondition)
